@@ -41,7 +41,7 @@ def udf_response(route, query):
     if route == "symbols" and query.get("symbol") == ["NO_DATA"]:
         # The chart needs resolvable metadata to open an empty layout.
         return {"name": "NO_DATA", "ticker": "NO_DATA", "description": "尚未连接数据源",
-                "type": "", "exchange": "", "listed_exchange": "",
+                "type": "", "exchange": "—", "listed_exchange": "—", "exchange_listed_name": "—",
                 "session": "24x7", "timezone": "Etc/UTC", "format": "price",
                 "minmov": 1, "pricescale": 100, "visible_plots_set": "ohlc",
                 "has_intraday": True, "has_seconds": True, "has_daily": True,
