@@ -1,6 +1,6 @@
 # Chart Workbench 部署指南
 
-适用于 Windows、WSL 和运行 Linux 的 PVE LXC。服务使用 Python 3.10 或更高版本的标准库。图表、Monaco 编辑器和数据接口所需的前端文件已随项目提供，可以离线启动。
+服务使用 Python 3.10 或更高版本的标准库。图表、Monaco 编辑器和数据接口所需的前端文件已随项目提供，可以离线启动。
 
 ## 1. 获取项目
 
@@ -15,7 +15,7 @@ cd chart-workbench
 
 ## 2. 首次启动
 
-Linux、WSL 或 PVE LXC：
+Linux：
 
 ```sh
 python3 --version
@@ -31,7 +31,7 @@ python app/server.py
 
 保持终端运行，用同一台机器的浏览器访问 <http://127.0.0.1:5000>。按 `Ctrl+C` 可停止服务。首页显示「尚未连接数据源」时，表示空行情接口工作正常。此时可以切换主题、设置图表周期、编辑和保存脚本。
 
-### 从局域网访问 LXC
+### 从局域网访问 
 
 要从另一台电脑访问，在容器内绑定网络接口：
 
@@ -39,11 +39,11 @@ python app/server.py
 TV_HOST=0.0.0.0 TV_PORT=5000 python3 app/server.py
 ```
 
-在浏览器地址栏输入 `http://<容器的局域网地址>:5000`，把尖括号内的内容替换成容器地址。工作台使用一套共享的服务端布局、设置和脚本，提供写入接口，未内置用户登录。将局域网访问限于可信设备。
+在浏览器地址栏输入 `http://<ip>:5000`，工作台使用一套共享的服务端布局、设置和脚本，提供写入接口，未内置用户登录。将局域网访问限于可信设备。
 
-## 3. 在 Linux 容器中开机自启
+## 3. 在 Linux 开机自启
 
-以下示例适用于使用 systemd 的 Debian 或 Ubuntu 容器。以 root 操作，从已解压或克隆的项目根目录执行。请使用新的安装目录，并先停止占用目标端口的本项目前台进程。若已有其他服务使用 5000，可在服务文件中指定另一个空闲端口。
+以下示例适用于使用 systemd 的 Debian 或 Ubuntu 。以 root 操作，从已解压或克隆的项目根目录执行。请使用新的安装目录，并先停止占用目标端口的本项目前台进程。若已有其他服务使用 5000，可在服务文件中指定另一个空闲端口。
 
 ```sh
 id chartworkbench >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin chartworkbench
@@ -52,7 +52,7 @@ cp -R app static /opt/chart-workbench/
 install -d -m 0750 -o chartworkbench -g "$(id -gn chartworkbench)" /opt/chart-workbench/data
 ```
 
-将以下内容保存为 `/etc/systemd/system/chart-workbench.service`。示例使用容器的局域网地址提供访问；仅本机使用时将 `TV_HOST` 改为 `127.0.0.1`。
+将以下内容保存为 `/etc/systemd/system/chart-workbench.service`。示例使用局域网地址提供访问；仅本机使用时将 `TV_HOST` 改为 `127.0.0.1`。
 
 ```ini
 [Unit]
