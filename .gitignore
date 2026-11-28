@@ -1,0 +1,13 @@
+data/
+.env
+.env.*
+*.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+chart_layout.json
+chart_settings.json
+pine_scripts.json
+.DS_Store
+._*

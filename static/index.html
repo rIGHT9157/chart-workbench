@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <title>图表工作台</title>
+    <!-- 设置字符编码为UTF-8，支持中文字符 -->
+    <meta charset="utf-8">
+    <!-- 响应式视口设置，适配移动设备 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    
+    <!-- 预加载关键资源，提升加载性能 -->
+    <!-- 预加载TradingView图表库核心脚本 -->
+    <link rel="preload" href="/charting_library/charting_library.js?v=dwm-countdown-2" as="script">
+    <!-- 预加载UDF数据源适配器脚本 -->
+    <link rel="preload" href="/datafeeds/udf/dist/bundle.js" as="script">
+    
+    <!-- 引入TradingView图表库核心JavaScript文件 -->
+    <script type="text/javascript" src="/charting_library/charting_library.js?v=dwm-countdown-2"></script>
+    <!-- 引入UDF数据源适配器 -->
+    <script type="text/javascript" src="/datafeeds/udf/dist/bundle.js"></script>
+    <script src="/chart-settings.js"></script>
+    <link rel="stylesheet" href="/pine-sidebar.css?v=2">
+    <script src="/monaco-adapter.js?v=2"></script>
+    <script type="text/javascript" src="/pine_editor.js?v=3"></script>
+    
+    <script>
+        /**
+         * 优化资源加载错误处理
+         * 监听全局错误事件，捕获脚本和样式表加载失败的情况
+         */
+        window.addEventListener('error', function(e) {
+            // 检查是否为脚本或链接资源加载错误
+            if (e.target.tagName === 'SCRIPT' || e.target.tagName === 'LINK') {
+                console.error('关键资源加载失败:', e.target.src || e.target.href);
+            }
+        }, true); // 使用捕获阶段监听错误
+    </script>
+   
+    <style>
+        /* 页面基础样式 */
+        body {
+            margin: 0;              /* 移除默认外边距 */
+            padding: 0;             /* 移除默认内边距 */
+            font-family: Arial, sans-serif; /* 设置默认字体 */
+        }
+        
+        /* 图表容器样式 */
+        #tv_chart_container {
+            width: 100%;            /* 宽度占满父容器 */
+            height: 100vh;
+            height: 100dvh;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1); /* 添加轻微阴影效果 */
+        }
+        
+        /* 错误消息样式 */
+        .error-message {
+            color: #d32f2f;         /* 红色文字颜色表示错误 */
+            padding: 20px;          /* 内边距20像素 */
+            text-align: center;     /* 文字居中对齐 */
+            background-color: #ffebee; /* 浅红色背景 */
+            border-radius: 4px;     /* 圆角边框 */
+        }
+        #layout-save-notice, #chart-settings-notice {
+            position: fixed;
+            bottom: 2.5rem;
+            left: 1rem;
+            z-index: 30;
+            max-width: min(36rem, 90vw);
+            padding: .65rem .85rem;
+            color: #eee;
+            background: #292e38;
+            border-radius: 4px;
+        }
+        #chart-settings-notice { bottom: 5.5rem; }
+        #layout-save-notice button, #chart-settings-notice button { margin-left: .6rem; }
+    </style>
+</head>
+
+<!-- 页面主体内容 -->
+<body>
+    <!-- TradingView图表容器，图表将在此元素中渲染 -->
+    <div id="tv_chart_container"></div>
+    <div id="layout-save-notice" role="status" hidden><span></span><button type="button"></button></div>
+    <div id="chart-settings-notice" role="status" hidden><span></span><button type="button"></button></div>
+    <script type="text/javascript">
+        /**
+         * 初始化 TradingView 图表
+         */
+        // 行情接口随当前页面地址访问，兼容本机与局域网设备
+        const datafeedUrl = window.location.origin + "/udf";
+        // 获取图表容器DOM元素
+        const chartContainer = document.getElementById('tv_chart_container');
+
+        // 记录脚本执行情况，用于调试和诊断
+        console.log("脚本开始执行");
+        // 输出TradingView对象的类型
+        console.log("TradingView 类型:", typeof TradingView);
+        // 如果TradingView对象存在，输出其所有属性键
+        if (typeof TradingView !== 'undefined') {
+            console.log("TradingView 对象键:", Object.keys(TradingView));
+        }
+        // 输出Datafeeds对象的类型
+        console.log("Datafeeds 类型:", typeof Datafeeds);
+        // 如果Datafeeds对象存在，输出其详细信息
+        if (typeof Datafeeds !== 'undefined') {
+            console.log("Datafeeds 对象键:", Object.keys(Datafeeds));
+            // 输出UDF兼容数据源构造函数的类型
+            console.log("Datafeeds.UDFCompatibleDatafeed 类型:", typeof Datafeeds.UDFCompatibleDatafeed);
+        }
+
+        /**
+         * 检查必要组件是否可用并初始化图表
+         * 验证所有必需的依赖项都已正确加载，然后创建TradingView图表实例
+         */
+        let chartInitialized = false;
+        function installThemeToggle(widget) {
+            const doc = chartContainer.querySelector("iframe")?.contentDocument;
+            if (!doc?.createElement) return;
+            const button = doc.createElement("button");
+            button.id = "chart-theme-toggle";
+            button.type = "button";
+            function displayTheme(theme) {
+                const dark = String(theme).toLowerCase() === "dark";
+                button.textContent = dark ? "☀︎" : "☾";
+                button.title = dark ? "切换到浅色主题" : "切换到深色主题";
+                button.setAttribute("aria-label", button.title);
+            }
+            displayTheme(widget.getTheme());
+            widget.subscribe("chart_theme_changed", displayTheme);
+            button.addEventListener("click", async () => {
+                button.disabled = true;
+                try {
+                    await widget.changeTheme(widget.getTheme().toLowerCase() === "dark" ? "light" : "dark");
+                } catch (error) {
+                    console.warn("主题切换失败", error);
+                } finally {
+                    displayTheme(widget.getTheme());
+                    button.disabled = false;
+                }
+            });
+
+            // Keep the theme control in the same toolbar group when TradingView rebuilds the header.
+            function placeButton() {
+                const layouts = doc.getElementById("header-toolbar-layouts");
+                if (layouts && layouts.nextElementSibling !== button) layouts.after(button);
+            }
+            placeButton();
+            const mountObserver = new MutationObserver(placeButton);
+            mountObserver.observe(doc.querySelector(".layout__area--top") || doc.body, {childList: true, subtree: true});
+        }
+        async function initializeChart() {
+            if (chartInitialized) return;
+            chartInitialized = true;
+            // 检查 TradingView.widget 是否可用
+            if (typeof TradingView === 'undefined' || typeof TradingView.widget === 'undefined') {
+                console.error('TradingView.widget 不可用。请确保 charting_library.js 正确加载。');
+                // 如果图表容器存在，显示错误信息给用户
+                if (chartContainer) {
+                    chartContainer.innerHTML = '<div class="error-message">错误: TradingView.widget 不可用。请检查控制台。</div>';
+                }
+                return; // 终止初始化过程
+            } 
+            
+            // 检查 Datafeeds.UDFCompatibleDatafeed 是否可用
+            if (typeof Datafeeds === 'undefined' || typeof Datafeeds.UDFCompatibleDatafeed === 'undefined') {
+                console.error('Datafeeds.UDFCompatibleDatafeed 不可用。请确保 udf/dist/bundle.js 正确加载并定义了 Datafeeds.UDFCompatibleDatafeed。');
+                // 如果图表容器存在，显示错误信息给用户
+                if (chartContainer) {
+                    chartContainer.innerHTML = '<div class="error-message">错误: Datafeeds.UDFCompatibleDatafeed 不可用。请检查控制台。</div>';
+                }
+                return; // 终止初始化过程
+            } 
+            
+            // 检查图表容器是否存在
+            if (!chartContainer) {
+                console.error('图表容器元素 #tv_chart_container 未找到。');
+                return; // 终止初始化过程
+            }
+            
+            // 所有组件都可用，初始化图表
+            let savedLayout = null;
+            let layoutRevision = null;
+            let confirmedLayout;
+            async function readLayout() {
+                const response = await fetch("/api/chart/layout", {cache: "no-store"});
+                const data = await response.json();
+                if (!response.ok || data.s !== "ok" || typeof data.revision !== "string") {
+                    throw new Error("暂时无法读取布局版本");
+                }
+                return data;
+            }
+            const preferencesReady = window.tvLoadChartSettings?.();
+            try {
+                const data = await readLayout();
+                layoutRevision = data.revision;
+                confirmedLayout = data.layout;
+                savedLayout = data.layout && JSON.parse(JSON.stringify(data.layout));
+            } catch (e) {}
+            if (layoutRevision === null) {
+                try { savedLayout = JSON.parse(localStorage.getItem("chart_workspace_layout_v1") || "null"); } catch (e) {}
+            }
+
+            console.log("TradingView.widget 和 Datafeeds.UDFCompatibleDatafeed 可用。正在初始化图表。");
+            try {
+                const settingsAdapter = await preferencesReady;
+                const preferences = settingsAdapter?.initialSettings || {};
+                // 创建TradingView图表组件实例
+                const datafeed = new Datafeeds.UDFCompatibleDatafeed(datafeedUrl, 10000);
+                // Old multi-chart layouts store a fixed display timezone on each chart.
+                const previousChart = savedLayout?.chart;
+                const restoredChart = !savedLayout?.timezoneVersion && Array.isArray(previousChart?.charts)
+                    ? { ...previousChart, charts: previousChart.charts.map(chart => chart && { ...chart, timezone: "exchange" }) }
+                    : previousChart;
+                const widget = window.tvWidget = new TradingView.widget({
+                    // 图表和右侧 Pine 编辑器共用工作区。
+                    "fullscreen": false,
+                    // 启用自动调整大小，图表会根据容器尺寸自动缩放
+                    "autosize": true,
+                    // The local adapter resolves this placeholder with an empty history.
+                    "symbol": "NO_DATA",
+                    // 默认时间间隔：D（日线）
+                    "interval": "D", // 默认时间间隔
+                    // 恢复上次保存的完整图表布局（商品、周期、指标和绘图）
+                    "saved_data": restoredChart,
+                    // 图表容器：直接使用容器DOM元素引用
+                    "container": chartContainer, // 直接使用容器DOM元素
+                    "datafeed": datafeed,
+                    // 自定义指标与 Pine Script 编译器挂载
+                    "custom_indicators_getter": window.tvPineEditor ? window.tvPineEditor.getCustomIndicators : undefined,
+                    // 图表库静态资源路径
+                    "library_path": "/charting_library/", // 图表库静态资源路径
+                    // 界面语言设置为中文
+                    "locale": "zh",
+                    "settings_adapter": settingsAdapter,
+                    "widgetbar": {
+                        "watchlist": false,
+                        "watchlist_settings": {"default_symbols": []},
+                        "details": false,
+                        "news": false
+                    },
+                    "disabled_features": ["open_account_manager", "trading_account_manager", "show_order_panel_on_start"],
+                    // **** 修改开始: 启用搜索和回放功能 ****
+                    // 添加 "header_widget" 以确保顶部工具栏可见，并添加 "replay" 来尝试启用回放功能。
+                    // 启用 symbol_search 和 symbol_info 以支持商品代码搜索 
+                    // 启用的功能列表：
+                    // - study_templates: 技术指标模板功能
+                    // - header_widget: 顶部工具栏（包含搜索、指标等功能）
+                    // - replay: K线回放功能（历史数据重播）
+                    // - symbol_search: 交易品种搜索功能
+                    // - symbol_info: 交易品种信息显示功能
+                    "enabled_features": ["header_widget", "replay", "symbol_search", "symbol_info", "seconds_resolution", "custom_resolutions", "countdown"],
+                    // 主题设置：Dark（深色主题），可选"Light"（浅色主题）
+                    "theme": preferences["current_theme.name"]?.toLowerCase() === "light" ? "Light" : "Dark",
+                    // 启用调试模式：在控制台输出更详细的日志信息，便于排查问题
+                    "debug": true, // 启用更详细的控制台日志
+                    // 覆盖默认样式配置
+                    "overrides": previousChart || preferences["chartproperties.mainSeriesProperties"] ? {} : {"mainSeriesProperties.showCountdown": true},
+                    // 技术指标覆盖配置（当前为空对象，使用默认设置）
+                    "studies_overrides": {},
+                    "custom_css_url": "/chart-controls.css?v=2",
+                    "timezone": "exchange"
+
+                });
+
+
+                let layoutSaveTimer;
+                let changed = 0, saved = 0;
+                let saving = false, conflictRevision = null;
+                let pendingLayout = null;
+                const tabKey = window.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36);
+                let writeSequence = 0;
+                const notice = document.getElementById("layout-save-notice");
+                function showSaveNotice(message, label, action) {
+                    notice.querySelector("span").textContent = message;
+                    const button = notice.querySelector("button");
+                    button.textContent = label;
+                    button.onclick = action;
+                    notice.hidden = false;
+                }
+                function reportConflict(revision) {
+                    conflictRevision = revision;
+                    showSaveNotice("另一页面已保存布局。刷新可加载服务器版本。", "保存本页布局", () => {
+                        if (!window.confirm("用本页布局替换服务器上刚保存的布局？")) return;
+                        layoutRevision = conflictRevision;
+                        confirmedLayout = undefined; // Explicit replacement must send a full layout.
+                        conflictRevision = null;
+                        void flushLayout();
+                    });
+                }
+                function captureLayout(callback) {
+                    widget.save(chartState => {
+                        const chart = widget.activeChart();
+                        callback(chartState && {chart: chartState, timezoneVersion: 1, visibleRange: chart?.getVisibleRange?.() ?? null,
+                            savedAt: Date.now(), writeId: tabKey + "-" + (++writeSequence)});
+                    });
+                }
+                function layoutEdits(before, after) {
+                    const edits = [];
+                    function visit(oldValue, value, path) {
+                        if (oldValue === value) return;
+                        if (Array.isArray(value) && Array.isArray(oldValue) && oldValue.length === value.length) {
+                            value.forEach((item, index) => visit(oldValue[index], item, [...path, index]));
+                        } else if (value && oldValue && typeof value === "object" && typeof oldValue === "object"
+                                   && !Array.isArray(value) && !Array.isArray(oldValue)) {
+                            for (const key of Object.keys(oldValue)) {
+                                if (!Object.hasOwn(value, key)) edits.push({path: [...path, key]});
+                            }
+                            for (const [key, item] of Object.entries(value)) visit(oldValue[key], item, [...path, key]);
+                        } else {
+                            edits.push({path, value});
+                        }
+                    }
+                    visit(before, after, []);
+                    return edits;
+                }
+                function layoutBody(layout, previous) {
+                    const full = JSON.stringify({baseRevision: layoutRevision, layout});
+                    if (confirmedLayout === undefined || (!previous && new Blob([full]).size < 48000)) return full;
+                    const patch = {baseRevision: layoutRevision, writeId: layout.writeId, edits: layoutEdits(confirmedLayout, layout)};
+                    if (previous && previous.writeId !== layout.writeId) {
+                        patch.after = {writeId: previous.writeId, edits: layoutEdits(previous, layout)};
+                    }
+                    return JSON.stringify(patch);
+                }
+                async function flushLayout() {
+                    if (saving || changed === saved || conflictRevision !== null) return;
+                    saving = true;
+                    const version = changed;
+                    try {
+                        if (layoutRevision === null) {
+                            const data = await readLayout();
+                            if (data.layout && JSON.stringify(data.layout) !== JSON.stringify(savedLayout)) {
+                                reportConflict(data.revision);
+                                return;
+                            }
+                            layoutRevision = data.revision;
+                            confirmedLayout = data.layout;
+                        }
+                        const layout = await new Promise(resolve => captureLayout(resolve));
+                        if (!layout) throw new Error("无法读取当前图表");
+                        const body = layoutBody(layout);
+                        pendingLayout = {layout, version, body};
+                        const response = await fetch("/api/chart/layout", {
+                            method: "POST", headers: {"Content-Type": "application/json"},
+                            body, keepalive: new Blob([body]).size <= 60000
+                        });
+                        const result = await response.json();
+                        if (response.status === 409) {
+                            reportConflict(result.revision);
+                            return;
+                        }
+                        if (!response.ok || result.s !== "ok") throw new Error("布局保存失败");
+                        layoutRevision = result.revision;
+                        confirmedLayout = layout;
+                        saved = version;
+                        notice.hidden = true;
+                        try { localStorage.setItem("chart_workspace_layout_v1", JSON.stringify(layout)); } catch (_) {}
+                    } catch (_) {
+                        showSaveNotice("当前布局尚未保存到服务器。", "重试", flushLayout);
+                    } finally {
+                        pendingLayout = null;
+                        saving = false;
+                        if (changed > version && conflictRevision === null) void flushLayout();
+                    }
+                }
+                function saveChartLayout(delay = 150) {
+                    ++changed;
+                    clearTimeout(layoutSaveTimer);
+                    if (delay === 0) {
+                        Promise.resolve().then(flushLayout); // Capture after the library finishes this mutation.
+                    } else {
+                        layoutSaveTimer = setTimeout(flushLayout, delay);
+                    }
+                }
+                window.tvChartPersistence = { save: () => saveChartLayout(0) };
+
+                // 添加回放按钮功能
+                // 当图表完全准备就绪后执行的回调函数
+                widget.onChartReady(function() {
+                    console.log('图表已准备就绪');
+                    installThemeToggle(widget);
+                    if (window.tvPineEditor) {
+                        window.tvPineEditor.attachWidget(widget);
+                    }
+                    const activeChart = widget.activeChart();
+                    let userInteracted = false;
+                    if (savedLayout && savedLayout.visibleRange && activeChart && activeChart.setVisibleRange) {
+                        setTimeout(function() {
+                            if (userInteracted) return;
+                            try { activeChart.setVisibleRange(savedLayout.visibleRange); } catch (e) { console.warn("可视时间范围恢复失败:", e); }
+                        }, 500);
+                    }
+                    // Restoring a layout, resizing and streaming data can also emit chart events.
+                    // Chart Library tools live inside its same-origin iframe.
+                    const iframe = chartContainer.querySelector("iframe");
+                    const inputTargets = [document, iframe?.contentDocument].filter(Boolean);
+                    for (const target of inputTargets) {
+                        for (const event of ["pointerdown", "wheel", "keydown"]) {
+                            target.addEventListener(event, e => {
+                                if (e.isTrusted && e.target !== notice && !notice.contains(e.target)) userInteracted = true;
+                            }, {capture: true, passive: true});
+                        }
+                    }
+                    function saveAfterInteraction() { if (userInteracted) saveChartLayout(); }
+                    window.addEventListener("tv-chart-appearance-changed", () => {
+                        if (userInteracted) saveChartLayout(0);
+                    });
+                    // The library delays onAutoSaveNeeded by five seconds. Undo changes fire immediately.
+                    widget.subscribe("undo_redo_state_changed", saveAfterInteraction);
+                    widget.subscribe("chart_theme_changed", saveAfterInteraction);
+                    widget.subscribe("onAutoSaveNeeded", saveAfterInteraction);
+                    const observedCharts = new WeakSet();
+                    function observeCharts() {
+                        const count = widget.chartsCount?.() ?? 1;
+                        for (let index = 0; index < count; ++index) {
+                            const chart = widget.chart?.(index) || activeChart;
+                            if (!chart || observedCharts.has(chart)) continue;
+                            observedCharts.add(chart);
+                            // A seconds chart can be switched to a venue whose finest feed is one minute.
+                            function checkInterval(info) {
+                                if (!info || info.has_seconds || !chart.resolution().endsWith("S")) return;
+                                queueMicrotask(() => {
+                                    if (chart.symbolExt()?.ticker === info.ticker && chart.resolution().endsWith("S")) {
+                                        chart.setResolution("1", {doNotActivateChart: true}).catch(console.warn);
+                                    }
+                                });
+                            }
+                            chart.onSymbolChanged?.().subscribe(null, info => {
+                                checkInterval(info);
+                                saveAfterInteraction();
+                            });
+                            checkInterval(chart.symbolExt?.());
+                            for (const event of ["onVisibleRangeChanged", "onIntervalChanged", "onChartTypeChanged"]) {
+                                chart[event]?.().subscribe(null, saveAfterInteraction);
+                            }
+                            chart.getTimezoneApi?.()?.onTimezoneChanged?.()?.subscribe(null, saveAfterInteraction);
+                        }
+                    }
+                    observeCharts();
+                    widget.subscribe("layout_changed", () => { observeCharts(); saveAfterInteraction(); });
+                    // 订阅绘图事件，监听用户在图表上的绘图操作（如画线、标记等）
+                    widget.subscribe('drawing_event', (id, type) => {
+                      console.log(id, type);
+                      saveAfterInteraction();
+                    });
+                    document.addEventListener("visibilitychange", function() {
+                        if (document.visibilityState === "hidden") void flushLayout();
+                    });
+                    window.addEventListener("pagehide", function() {
+                        if (changed === saved || conflictRevision !== null || layoutRevision === null) return;
+                        const send = body => navigator.sendBeacon?.("/api/chart/layout", new Blob([body], {type: "application/json"}));
+                        try {
+                            if (pendingLayout && pendingLayout.version === changed) {
+                                return; // Small writes already use keepalive; avoid consuming its shared quota twice.
+                            }
+                            captureLayout(function(layout) {
+                                if (!layout) return;
+                                send(layoutBody(layout, pendingLayout?.layout));
+                            });
+                        } catch (e) {}
+                    });
+                });
+                console.log("TradingView.widget 调用完成。");
+            } catch (e) {
+                // 捕获图表初始化过程中的任何异常
+                console.error("初始化 TradingView.widget 时出错:", e);
+                // 如果发生错误且图表容器存在，显示错误信息给用户
+                if (chartContainer) {
+                    chartContainer.innerHTML = '<div class="error-message">初始化 TradingView 图表时出错: ' + e.message + '。请检查控制台。</div>';
+                }
+            }
+        }
+
+        // 页面加载完成后初始化图表
+        // 监听DOM内容加载完成事件，确保在DOM解析完成后初始化图表
+        document.addEventListener('DOMContentLoaded', initializeChart);
+        // 如果 DOMContentLoaded 已经触发（页面已部分加载），则立即初始化图表
+        // 处理页面缓存或脚本异步加载的情况
+        if (document.readyState === 'interactive' || document.readyState === 'complete') {
+            initializeChart();
+            // 注意：此处注释掉addReplayButtonToToolbar调用，因为widget变量在此作用域不可用
+            // addReplayButtonToToolbar(widget);
+        }
+    </script>
+</body>
+</html>
