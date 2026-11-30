@@ -88,25 +88,41 @@ journalctl -u chart-workbench -n 30 --no-pager
 
 | 地址 | 新安装的预期结果 |
 | --- | --- |
-| `http://127.0.0.1:5000/` | 图表加载，右侧 Pine 编辑器可以打开 |
+| `http://127.0.0.1:5000/` | 图表加载，右侧 Pine 编辑器可以打开；顶部「指标」旁有「警报」和「回放」 |
 | `http://127.0.0.1:5000/udf/config` | `supports_search` 为 `true`，`exchanges` 为空数组 |
 | `http://127.0.0.1:5000/udf/search?query=TEST&limit=10` | `[]` |
 | `http://127.0.0.1:5000/udf/history?symbol=NO_DATA&resolution=1&from=0&to=60` | `{"s":"no_data"}` |
 | `http://127.0.0.1:5000/api/pine/scripts` | 首次启动时 `scripts` 为空数组 |
+| `http://127.0.0.1:5000/api/alerts` | 新安装时 `alerts` 和 `events` 均为空数组，`pollInterval` 为 10 秒 |
 
 切换主题，保存一份脚本，然后重启服务并重新打开网页。主题和脚本应恢复。真实品种搜索、报价和 K 线需要自行在 `app/server.py` 的 `udf_response()` 中接入行情源。
 
+### 接入行情后验证警报与回放
+
+| UDF 接口 | 用途和数据要求 |
+| --- | --- |
+| `symbols` | 返回品种信息、交易时段、时区和支持的周期。用稳定且唯一的 `ticker` 标识品种。 |
+| `quotes` | 警报读取 `d` 中与请求品种匹配的报价行，使用 `n` 标识品种、`v.lp` 提供最新价。可选的 `v.lp_time` 是 Unix 秒，用于识别乱序报价。 |
+| `history` | 回放需要支持按起止时间及 `countback` 查询历史，返回对齐的 `t/o/h/l/c` 数组及可选成交量 `v`。时间戳使用 Unix 秒。没有历史时返回 `{"s":"no_data"}`。 |
+| `time` | 回放以此接口返回的 Unix 秒确定可展示的已收盘行情。默认实现取服务器时间，拥有交易所时钟的行情源可在此接入校时。 |
+
+在有报价的图表上选择「警报」，输入目标价格和方向。创建时的报价作为起点，随后价格从目标一侧穿到另一侧才触发。页面打开时会显示提醒，离开页面期间的触发情况可回到「触发记录」查看。
+
+选择「回放」，输入有历史数据的日期和时间，从「下一根」开始检查行情。多图模式回放当前选中的图表。跨品种、跨周期指标以及行情源未提供的自定义多日周期暂不支持。
+
 ## 5. 运行数据与备份
 
-首次保存时服务会在 `data/` 下创建相应文件。图表设置写入 `chart_settings.json`，布局写入 `chart_layout.json`，Pine 脚本写入 `pine_scripts.json`。备份时停止服务并复制整个 `data/`，恢复时放回原目录，确保运行账号可读写，然后启动服务。升级时仅替换应用代码与静态文件，保留 `data/`。
+服务启动时会在数据目录创建 `price_alerts.sqlite3`，保存警报规则和触发记录。图表设置与绘图模板写入 `chart_settings.json`，布局写入 `chart_layout.json`，Pine 脚本写入 `pine_scripts.json`。备份时停止服务并复制整个数据目录，若有单独指定的文件路径也一并备份。恢复时放回原位置，确保运行账号可读写，然后启动服务。升级时保留数据目录，替换应用代码与静态文件后重启服务并刷新页面。
 
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
 | `TV_HOST` | `127.0.0.1` | 监听地址 |
 | `TV_PORT` | `5000` | 监听端口 |
 | `TV_STATIC_DIR` | 项目下的 `static/` | 静态资源目录 |
-| `TV_LAYOUT_FILE` | 项目下的 `data/chart_layout.json` | 布局文件 |
-| `TV_SETTINGS_FILE` | 项目下的 `data/chart_settings.json` | 图表设置文件 |
-| `TV_PINE_FILE` | 项目下的 `data/pine_scripts.json` | 脚本文件 |
+| `TV_DATA_DIR` | 项目下的 `data/` | 运行数据目录 |
+| `TV_LAYOUT_FILE` | 数据目录下的 `chart_layout.json` | 布局文件 |
+| `TV_SETTINGS_FILE` | 数据目录下的 `chart_settings.json` | 图表设置与绘图模板 |
+| `TV_PINE_FILE` | 数据目录下的 `pine_scripts.json` | 脚本文件 |
+| `TV_ALERTS_DB` | 数据目录下的 `price_alerts.sqlite3` | 警报规则与触发记录 |
 
 自定义文件位置时建议填写绝对路径。若页面能打开但保存失败，检查运行账号对数据目录的写权限。若局域网内无法打开页面，先在容器内访问首页，再检查监听地址、容器 IP 及 TCP 端口的防火墙设置。

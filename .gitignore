@@ -9,5 +9,9 @@ __pycache__/
 chart_layout.json
 chart_settings.json
 pine_scripts.json
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
 .DS_Store
 ._*

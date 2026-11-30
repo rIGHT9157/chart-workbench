@@ -1,0 +1,163 @@
+#chart-alert-dialog, #chart-alert-toast {
+    --alert-background: #fff;
+    --alert-text: #131722;
+    --alert-muted: #5d606b;
+    --alert-line: #d9dce3;
+    --alert-soft: #f2f3f5;
+    --alert-accent: #2056db;
+    --alert-error: #b71f37;
+    color-scheme: light;
+    color: var(--alert-text);
+    background: var(--alert-background);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft YaHei", sans-serif;
+}
+#chart-alert-dialog[data-theme="dark"], #chart-alert-toast[data-theme="dark"] {
+    --alert-background: #1e222d;
+    --alert-text: #dcdfe7;
+    --alert-muted: #a0a6b5;
+    --alert-line: #414552;
+    --alert-soft: #2c303b;
+    --alert-accent: #86abff;
+    --alert-error: #ff899b;
+    color-scheme: dark;
+}
+#chart-alert-dialog *, #chart-alert-toast *, #chart-alert-dialog, #chart-alert-toast { box-sizing: border-box; }
+#chart-alert-dialog {
+    width: min(460px, calc(100% - 24px));
+    max-height: calc(100% - 24px);
+    max-height: calc(100dvh - 24px);
+    padding: 0;
+    border: 1px solid var(--alert-line);
+    border-radius: 12px;
+    box-shadow: 0 12px 40px #0004;
+    overflow: hidden;
+}
+#chart-alert-dialog[open] { display: flex; flex-direction: column; }
+#chart-alert-dialog::backdrop { background: #0c101963; }
+#chart-alert-dialog header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    padding: 12px 16px 10px 20px;
+    border-bottom: 1px solid var(--alert-line);
+}
+#chart-alert-dialog h2, #chart-alert-dialog p, #chart-alert-toast p { margin: 0; }
+#chart-alert-dialog h2 { font-size: 18px; font-weight: 650; }
+#chart-alert-dialog button, #chart-alert-toast button {
+    padding: 5px 10px;
+    border: 0;
+    border-radius: 5px;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+}
+#chart-alert-dialog button:hover, #chart-alert-toast button:hover { background: var(--alert-soft); }
+#chart-alert-dialog :focus-visible, #chart-alert-toast :focus-visible {
+    outline: 2px solid var(--alert-accent);
+    outline-offset: 1px;
+}
+#chart-alert-dialog button:disabled { opacity: .55; cursor: default; }
+#chart-alert-dialog .chart-alert-close, #chart-alert-toast .chart-alert-dismiss {
+    display: grid;
+    width: 32px;
+    height: 32px;
+    place-items: center;
+    padding: 0;
+    font-size: 23px;
+    line-height: 1;
+}
+#chart-alert-dialog .chart-alert-body { overflow: auto; overscroll-behavior: contain; padding: 16px 20px; }
+#chart-alert-dialog .chart-alert-symbol { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+#chart-alert-dialog .chart-alert-symbol span, #chart-alert-dialog label { color: var(--alert-muted); font-size: 13px; }
+#chart-alert-dialog .chart-alert-symbol strong { overflow-wrap: anywhere; font-size: 15px; }
+#chart-alert-dialog fieldset {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin: 14px 0 8px;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+}
+#chart-alert-dialog .chart-alert-field { display: grid; gap: 4px; min-width: 0; }
+#chart-alert-dialog select, #chart-alert-dialog input {
+    width: 100%;
+    min-width: 0;
+    padding: 7px 9px;
+    border: 1px solid var(--alert-line);
+    border-radius: 6px;
+    color: var(--alert-text);
+    background: var(--alert-background);
+    font: inherit;
+    font-size: 15px;
+}
+#chart-alert-dialog .chart-alert-hint, #chart-alert-dialog small { color: var(--alert-muted); font-size: 12px; }
+#chart-alert-dialog .chart-alert-create {
+    width: 100%;
+    margin-top: 12px;
+    padding: 8px 12px;
+    color: white;
+    background: #245be7;
+    font-weight: 600;
+}
+#chart-alert-dialog .chart-alert-create:hover { background: #1d4fcf; }
+#chart-alert-dialog .chart-alert-feedback:not(:empty), #chart-alert-dialog .chart-alert-read-error:not(:empty) {
+    margin-top: 8px;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+}
+#chart-alert-dialog .chart-alert-feedback[data-error="true"], #chart-alert-dialog .chart-alert-read-error {
+    color: var(--alert-error);
+}
+#chart-alert-dialog .chart-alert-views { display: flex; gap: 4px; margin-top: 16px; border-bottom: 1px solid var(--alert-line); }
+#chart-alert-dialog .chart-alert-views button { border-bottom: 2px solid transparent; border-radius: 4px 4px 0 0; }
+#chart-alert-dialog .chart-alert-views button[aria-pressed="true"] {
+    border-color: var(--alert-accent);
+    color: var(--alert-accent);
+    font-weight: 600;
+}
+#chart-alert-dialog .chart-alert-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+#chart-alert-dialog li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 11px 0;
+    overflow-wrap: anywhere;
+}
+#chart-alert-dialog li + li { border-top: 1px solid var(--alert-line); }
+#chart-alert-dialog li p { margin: 2px 0; }
+#chart-alert-dialog .chart-alert-row-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+#chart-alert-dialog .chart-alert-rule-status { color: var(--alert-muted); font-size: 12px; }
+#chart-alert-dialog .chart-alert-delete { flex: none; color: var(--alert-muted); }
+#chart-alert-dialog .chart-alert-delete:hover { color: var(--alert-error); }
+#chart-alert-dialog .chart-alert-empty { justify-content: center; padding: 16px 0 4px; color: var(--alert-muted); }
+#chart-alert-toast {
+    position: fixed;
+    z-index: 1100;
+    right: 16px;
+    bottom: 24px;
+    width: min(350px, calc(100% - 32px));
+    padding: 12px 44px 12px 14px;
+    border: 1px solid var(--alert-line);
+    border-left: 3px solid var(--alert-accent);
+    border-radius: 8px;
+    box-shadow: 0 4px 20px #0003;
+    overflow-wrap: anywhere;
+}
+#chart-alert-toast[hidden] { display: none; }
+#chart-alert-toast p { margin: 3px 0; }
+#chart-alert-toast .chart-alert-dismiss { position: absolute; top: 6px; right: 6px; }
+#chart-alert-toast .chart-alert-details { padding: 3px 5px; margin-left: -5px; color: var(--alert-accent); font-weight: 600; }
+#chart-alert-dialog #chart-alert-toast { position: relative; inset: auto; width: 100%; margin-bottom: 12px; box-shadow: none; }
+@media (max-width: 420px) {
+    #chart-alert-dialog .chart-alert-body { padding-inline: 14px; }
+    #chart-alert-dialog header { padding-left: 14px; }
+    #chart-alert-dialog select, #chart-alert-dialog input { font-size: 16px; }
+}

@@ -18,6 +18,10 @@
     <!-- 引入UDF数据源适配器 -->
     <script type="text/javascript" src="/datafeeds/udf/dist/bundle.js"></script>
     <script src="/chart-settings.js"></script>
+    <script src="/drawing-templates.js?v=1"></script>
+    <link rel="stylesheet" href="/alerts-ui.css?v=1">
+    <script src="/alerts-ui.js?v=1"></script>
+    <script src="/replay.js?v=1"></script>
     <link rel="stylesheet" href="/pine-sidebar.css?v=2">
     <script src="/monaco-adapter.js?v=2"></script>
     <script type="text/javascript" src="/pine_editor.js?v=3"></script>
@@ -112,7 +116,7 @@
          * 验证所有必需的依赖项都已正确加载，然后创建TradingView图表实例
          */
         let chartInitialized = false;
-        function installThemeToggle(widget) {
+        function installHeaderControls(widget) {
             const doc = chartContainer.querySelector("iframe")?.contentDocument;
             if (!doc?.createElement) return;
             const button = doc.createElement("button");
@@ -138,8 +142,29 @@
                 }
             });
 
-            // Keep the theme control in the same toolbar group when TradingView rebuilds the header.
+            const actions = [
+                { id: "chart-price-alert", label: "警报", icon: '<circle cx="12" cy="13" r="7.5"/><path d="M12 8.5V13l2.8 1.5M3 6l3.5-3M17.5 3 21 6M6.3 19.2 5 21m12.7-1.8L19 21"/>',
+                    open: () => window.ChartAlerts.open(widget) },
+                { id: "chart-bar-replay", label: "回放", icon: '<path d="M12 4.5 3 12l9 7.5zM21 4.5 12 12l9 7.5z"/>',
+                    open: () => window.ChartReplay.open(widget, document) },
+            ].map(({id, label, icon, open}) => {
+                const control = doc.createElement("button");
+                control.type = "button";
+                control.id = id;
+                control.className = "chart-header-action";
+                control.title = label;
+                control.setAttribute("aria-label", label);
+                control.setAttribute("aria-haspopup", "dialog");
+                control.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24">' + icon + '</svg><span>' + label + '</span>';
+                control.addEventListener("click", open);
+                return control;
+            });
+
             function placeButton() {
+                const indicators = doc.getElementById("header-toolbar-indicators");
+                if (indicators && (indicators.nextElementSibling !== actions[0] ||
+                    actions[0].nextElementSibling !== actions[1])) indicators.after(...actions);
+
                 const layouts = doc.getElementById("header-toolbar-layouts");
                 if (layouts && layouts.nextElementSibling !== button) layouts.after(button);
             }
@@ -231,23 +256,15 @@
                     // 界面语言设置为中文
                     "locale": "zh",
                     "settings_adapter": settingsAdapter,
+                    "save_load_adapter": window.tvDrawingTemplates,
                     "widgetbar": {
                         "watchlist": false,
                         "watchlist_settings": {"default_symbols": []},
                         "details": false,
                         "news": false
                     },
-                    "disabled_features": ["open_account_manager", "trading_account_manager", "show_order_panel_on_start"],
-                    // **** 修改开始: 启用搜索和回放功能 ****
-                    // 添加 "header_widget" 以确保顶部工具栏可见，并添加 "replay" 来尝试启用回放功能。
-                    // 启用 symbol_search 和 symbol_info 以支持商品代码搜索 
-                    // 启用的功能列表：
-                    // - study_templates: 技术指标模板功能
-                    // - header_widget: 顶部工具栏（包含搜索、指标等功能）
-                    // - replay: K线回放功能（历史数据重播）
-                    // - symbol_search: 交易品种搜索功能
-                    // - symbol_info: 交易品种信息显示功能
-                    "enabled_features": ["header_widget", "replay", "symbol_search", "symbol_info", "seconds_resolution", "custom_resolutions", "countdown"],
+                    "disabled_features": ["header_saveload", "open_account_manager", "trading_account_manager", "show_order_panel_on_start"],
+                    "enabled_features": ["header_widget", "symbol_search", "symbol_info", "seconds_resolution", "custom_resolutions", "countdown"],
                     // 主题设置：Dark（深色主题），可选"Light"（浅色主题）
                     "theme": preferences["current_theme.name"]?.toLowerCase() === "light" ? "Light" : "Dark",
                     // 启用调试模式：在控制台输出更详细的日志信息，便于排查问题
@@ -256,7 +273,7 @@
                     "overrides": previousChart || preferences["chartproperties.mainSeriesProperties"] ? {} : {"mainSeriesProperties.showCountdown": true},
                     // 技术指标覆盖配置（当前为空对象，使用默认设置）
                     "studies_overrides": {},
-                    "custom_css_url": "/chart-controls.css?v=2",
+                    "custom_css_url": "/chart-controls.css?v=3",
                     "timezone": "exchange"
 
                 });
@@ -373,11 +390,11 @@
                 }
                 window.tvChartPersistence = { save: () => saveChartLayout(0) };
 
-                // 添加回放按钮功能
                 // 当图表完全准备就绪后执行的回调函数
                 widget.onChartReady(function() {
                     console.log('图表已准备就绪');
-                    installThemeToggle(widget);
+                    installHeaderControls(widget);
+                    window.ChartAlerts.attach(widget);
                     if (window.tvPineEditor) {
                         window.tvPineEditor.attachWidget(widget);
                     }
@@ -396,7 +413,8 @@
                     for (const target of inputTargets) {
                         for (const event of ["pointerdown", "wheel", "keydown"]) {
                             target.addEventListener(event, e => {
-                                if (e.isTrusted && e.target !== notice && !notice.contains(e.target)) userInteracted = true;
+                                const action = e.target.closest?.("#chart-price-alert, #chart-bar-replay, #chart-alert-dialog, #chart-alert-toast, .chart-replay");
+                                if (e.isTrusted && !action && e.target !== notice && !notice.contains(e.target)) userInteracted = true;
                             }, {capture: true, passive: true});
                         }
                     }
@@ -477,8 +495,6 @@
         // 处理页面缓存或脚本异步加载的情况
         if (document.readyState === 'interactive' || document.readyState === 'complete') {
             initializeChart();
-            // 注意：此处注释掉addReplayButtonToToolbar调用，因为widget变量在此作用域不可用
-            // addReplayButtonToToolbar(widget);
         }
     </script>
 </body>

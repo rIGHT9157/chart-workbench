@@ -4,6 +4,7 @@
 import hashlib
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import time
@@ -13,12 +14,16 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
+from price_alerts import AlertError, PriceAlerts
+
 
 ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.environ.get("TV_DATA_DIR", ROOT / "data"))
 STATIC_DIR = os.environ.get("TV_STATIC_DIR", ROOT / "static")
-PINE_SCRIPTS_FILE = os.environ.get("TV_PINE_FILE", ROOT / "data" / "pine_scripts.json")
-CHART_LAYOUT_FILE = os.environ.get("TV_LAYOUT_FILE", ROOT / "data" / "chart_layout.json")
-CHART_SETTINGS_FILE = os.environ.get("TV_SETTINGS_FILE", ROOT / "data" / "chart_settings.json")
+PINE_SCRIPTS_FILE = os.environ.get("TV_PINE_FILE", DATA_DIR / "pine_scripts.json")
+CHART_LAYOUT_FILE = os.environ.get("TV_LAYOUT_FILE", DATA_DIR / "chart_layout.json")
+CHART_SETTINGS_FILE = os.environ.get("TV_SETTINGS_FILE", DATA_DIR / "chart_settings.json")
+ALERTS_DB = os.environ.get("TV_ALERTS_DB", DATA_DIR / "price_alerts.sqlite3")
 HOST = os.environ.get("TV_HOST", "127.0.0.1")
 PORT = int(os.environ.get("TV_PORT", "5000"))
 
@@ -61,6 +66,7 @@ def udf_response(route, query):
 
 _persistence_lock = threading.Lock()
 _settings_writers = OrderedDict()
+price_alerts = PriceAlerts(ALERTS_DB, udf_response)
 
 
 def read_saved_json(path, default):
@@ -264,6 +270,11 @@ class Handler(SimpleHTTPRequestHandler):
         parts = urlsplit(self.path)
         if parts.path.startswith("/udf/"):
             return self.send_json(udf_response(parts.path[5:], parse_qs(parts.query)))
+        if parts.path == "/api/alerts":
+            try:
+                return self.send_json(price_alerts.list())
+            except (OSError, sqlite3.Error):
+                return self.send_json({"s": "error", "errmsg": "暂时无法读取价格警报。"}, 503)
         try:
             if parts.path == "/api/chart/layout":
                 layout = read_saved_json(CHART_LAYOUT_FILE, None)
@@ -280,9 +291,12 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        path = urlsplit(self.path).path
+        if path in ("/api/alerts", "/api/alerts/delete"):
+            return self.write_alert(path)
         writers = {"/api/pine/scripts": write_script, "/api/chart/layout": write_layout,
                    "/api/chart/settings": write_chart_settings}
-        writer = writers.get(urlsplit(self.path).path)
+        writer = writers.get(path)
         if writer is None:
             return self.send_json({"s": "error", "errmsg": "Not found"}, 404)
         try:
@@ -300,9 +314,35 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"s": "error", "errmsg": str(exc)}, 500)
         return self.send_json(result, status)
 
+    def write_alert(self, path):
+        if self.headers.get_content_type() != "application/json":
+            return self.send_json({"s": "error", "errmsg": "请求格式应为 JSON。"}, 415)
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length > 4096:
+                raise AlertError("警报请求过大。", 413)
+            if length <= 0:
+                raise ValueError("empty request")
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            result = price_alerts.create(body) if path == "/api/alerts" else price_alerts.delete(body)
+        except AlertError as exc:
+            return self.send_json({"s": "error", "errmsg": str(exc)}, exc.status)
+        except (ValueError, RecursionError):
+            return self.send_json({"s": "error", "errmsg": "警报请求格式无效。"}, 400)
+        except (OSError, sqlite3.Error):
+            return self.send_json({"s": "error", "errmsg": "暂时无法保存价格警报。"}, 503)
+        return self.send_json(result)
+
 
 if __name__ == "__main__":
     with ThreadingHTTPServer((HOST, PORT), Handler) as server:
         print(f"Serving {STATIC_DIR} on http://{HOST}:{PORT}", flush=True)
-        server.serve_forever()
+        try:
+            price_alerts.start()
+        except (OSError, sqlite3.Error) as exc:
+            print(f"Price alert storage unavailable: {type(exc).__name__}", flush=True)
+        try:
+            server.serve_forever()
+        finally:
+            price_alerts.stop()
 
