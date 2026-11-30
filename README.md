@@ -12,6 +12,6 @@ python app/server.py
 
 在浏览器访问 <http://127.0.0.1:5000>。Linux 若只有 `python3` 命令，请使用 `python3 app/server.py`。
 
-局域网访问、PVE LXC 开机自启、备份和安装验证见[中文部署指南](DEPLOYMENT.md)。
+局域网访问、Linux 开机自启、备份和安装验证见[中文部署指南](DEPLOYMENT.md)。
 
 TradingView 图表库的使用和分发受其授权条款约束。Monaco Editor 的许可证与第三方声明随源码保存在 `static/monaco/`。
