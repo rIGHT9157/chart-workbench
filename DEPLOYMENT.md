@@ -4,7 +4,7 @@
 
 ## 1. 获取项目
 
-使用有权访问该私有仓库的 GitHub 账号下载 ZIP 并解压，或在已经配置好 GitHub 身份的机器上执行：
+下载 ZIP 并解压，或在已经配置好 GitHub 的机器上执行：
 
 ```sh
 git clone https://github.com/rIGHT9157/chart-workbench.git
