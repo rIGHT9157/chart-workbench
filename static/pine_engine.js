@@ -632,6 +632,7 @@
           const idxStr = translateTokens(idxTokens, ctx);
           const staticNum = idxTokens.length === 1 && idxTokens[0].type === "NUMBER" ? parseInt(idxTokens[0].value, 10) : NaN;
           if (Number.isFinite(staticNum)) ctx.trackLookback(staticNum);
+          else ctx.trackLookback("dynamic");
 
           let exprStr;
           if (!ctx.localVars.has(name) && (PINE_BUILTINS_SERIES.has(name) || ctx.seriesVars.has(name))) {
@@ -2338,6 +2339,8 @@
     let maxLabelsCount = 500;
     let maxBoxesCount = 500;
     let maxHistoryLookback = 0;
+    let hasDynamicLookback = false;
+    let maxNumericInput = 0;
 
     const inputsMeta = [];
     const defaultInputs = {};
@@ -2357,6 +2360,10 @@
     const plotExpressions = [];       // { exprJs, offset, kind, location }
 
     function trackLookback(n) {
+      if (n === "dynamic") {
+        hasDynamicLookback = true;
+        return;
+      }
       if (Number.isFinite(n) && n > maxHistoryLookback) maxHistoryLookback = n;
     }
 
@@ -2449,6 +2456,9 @@
       }
       inputsMeta.push(meta);
       defaultInputs[id] = defVal;
+      if (Number.isFinite(defVal) && defVal > 1 && defVal <= 2000) {
+        maxNumericInput = Math.max(maxNumericInput, Math.ceil(defVal));
+      }
       return `Number(__input(${inputsMeta.length - 1}))`;
     }
 
@@ -2943,7 +2953,11 @@
       };
     }
 
-    const reqDepth = Math.max(maxHistoryLookback + 5, 0);
+    const dynamicDepth = hasDynamicLookback ? Math.max(maxNumericInput, 500) : Math.min(maxNumericInput, 500);
+    const reqDepth = Math.min(
+      Math.max(maxHistoryLookback, dynamicDepth) > 0 ? Math.max(maxHistoryLookback, dynamicDepth) + 10 : 0,
+      Math.max(maxBarsBack, 500) + 10
+    );
     const depthLineJs =
       reqDepth > 0
         ? `if (ctx && typeof ctx.setMinimumAdditionalDepth === "function") { ctx.setMinimumAdditionalDepth(${reqDepth}); }`
@@ -3081,6 +3095,9 @@
         this.init = function (ctx, inputCallback) {
           this._context = ctx;
           this._input = inputCallback;
+          if (reqDepth > 0 && ctx && typeof ctx.setMinimumAdditionalDepth === "function") {
+            ctx.setMinimumAdditionalDepth(reqDepth);
+          }
           this._pineState = createPineState(maxBarsBack, maxLinesCount, maxLabelsCount, maxBoxesCount);
         };
         this.main = function (ctx, inputCallback) {

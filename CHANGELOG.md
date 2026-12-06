@@ -22,6 +22,7 @@
 
 ### 问题修复
 
+- 修复分钟/秒级小周期下大回溯窗口 Pine 脚本（如循环动态索引 `src[j]` 或大数值周期 `input` 参数）因初始拉取 K 线根数不足导致不绘制的问题：`pine_engine.js` 现会自动追踪动态历史索引与数值输入默认窗口，并在 `init()` 与 `main()` 阶段调用 `ctx.setMinimumAdditionalDepth(...)` 通知图表库自动补足历史 K 线。
 - 修复 `ta.crossover` / `ta.crossunder` / `ta.change` / `ta.mom` 在首根 K 线深度探测时因短路求值导致 `"not enough depth"` 报错的问题。
 - 修复 `color.new` / `color.rgb` / `color.from_gradient` 传入命名参数（如 `transp = 0`）解析失败，以及无类型 `input(false, ...)` 被误判为整数参数的问题。
 - 修复多图/切周期及实时 K 线跳动下绘图叠加层坐标异常（`firstValue` 为 `NaN` 未回退主序列、`timePointToIndex` 越界、实时 K 线重复生成标签、脚本另存后 `metainfo.id` 闭包过旧）。
