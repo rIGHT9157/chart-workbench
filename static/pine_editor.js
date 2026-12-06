@@ -217,27 +217,6 @@
 (function () {
   const STORAGE_KEY = "chart_workspace_pine_scripts_v1";
 
-  // Dark-theme friendly color palette (color.black auto-adapts to light gray-white on dark background)
-  const COLOR_MAP = {
-    red: "#F23645",
-    green: "#089981",
-    blue: "#2962FF",
-    orange: "#FF9800",
-    purple: "#AB47BC",
-    teal: "#00897B",
-    yellow: "#FFEB3B",
-    white: "#FFFFFF",
-    black: "#D1D4DC",
-    gray: "#787B86",
-    silver: "#B2B5BE",
-    aqua: "#00BCD4",
-    lime: "#00E676",
-    fuchsia: "#E040FB",
-    maroon: "#EC407A",
-    navy: "#5C6BC0",
-    olive: "#9CCC65",
-  };
-
   const PRESETS = [
     {
       id: "preset_indicator",
@@ -258,7 +237,7 @@ plot(close)`,
   const CURRENT_SCRIPT_KEY = STORAGE_KEY + "_current";
 
   function extractScriptTitle(code, fallback) {
-    const indicatorMatch = String(code || "").match(/(?:indicator|study)\s*\(\s*["']([^"']+)["']/);
+    const indicatorMatch = String(code || "").match(/(?:indicator|study|strategy)\s*\([^)\n]*?(?:title\s*=\s*)?["']([^"']+)["']/);
     if (indicatorMatch) return indicatorMatch[1];
     const pineJsTitle = String(code || "").match(/\btitle\s*:\s*["']([^"']+)["']/);
     if (pineJsTitle) return pineJsTitle[1];
@@ -312,97 +291,6 @@ plot(close)`,
     } catch (e) {}
   }
 
-  // --- Helper: Split arguments respecting nested parentheses/brackets/quotes ---
-  function splitTopLevelArgs(argStr) {
-    const res = [];
-    let cur = "";
-    let depth = 0;
-    let inStr = null;
-    for (let i = 0; i < argStr.length; i++) {
-      const ch = argStr[i];
-      if (inStr) {
-        cur += ch;
-        if (ch === inStr && argStr[i - 1] !== "\\") inStr = null;
-        continue;
-      }
-      if (ch === '"' || ch === "'") {
-        inStr = ch;
-        cur += ch;
-        continue;
-      }
-      if (ch === "(" || ch === "[" || ch === "{") {
-        depth++;
-        cur += ch;
-        continue;
-      }
-      if (ch === ")" || ch === "]" || ch === "}") {
-        depth--;
-        cur += ch;
-        continue;
-      }
-      if (ch === "," && depth === 0) {
-        res.push(cur.trim());
-        cur = "";
-        continue;
-      }
-      cur += ch;
-    }
-    if (cur.trim().length > 0) res.push(cur.trim());
-    return res;
-  }
-
-  function parseCallArgs(argStr) {
-    const parts = splitTopLevelArgs(argStr);
-    const positional = [];
-    const named = {};
-    for (const p of parts) {
-      const m = p.match(/^([a-zA-Z_]\w*)\s*=\s*([\s\S]+)$/);
-      if (m) {
-        named[m[1]] = m[2].trim();
-      } else {
-        positional.push(p);
-      }
-    }
-    return { positional, named };
-  }
-
-  function unquote(s) {
-    if (!s) return "";
-    const t = s.trim();
-    if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
-      return t.slice(1, -1);
-    }
-    return t;
-  }
-
-  function resolveColorExpr(expr) {
-    if (!expr) return "#2962FF";
-    const t = expr.trim();
-    if (t.startsWith('"') || t.startsWith("'")) return unquote(t);
-    if (t.startsWith("#")) return t;
-    const newMatch = t.match(/^color\.new\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)$/);
-    if (newMatch) {
-      return resolveColorExpr(newMatch[1]);
-    }
-    const colorProp = t.match(/^color\.([a-zA-Z]+)$/);
-    if (colorProp) {
-      const cname = colorProp[1].toLowerCase();
-      return COLOR_MAP[cname] || "#2962FF";
-    }
-    return "#2962FF";
-  }
-
-  function resolveTransparencyExpr(expr) {
-    if (!expr) return 0;
-    const t = expr.trim();
-    const newMatch = t.match(/^color\.new\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)$/);
-    if (newMatch) {
-      const tr = parseFloat(newMatch[2]);
-      return Number.isFinite(tr) ? Math.min(Math.max(tr, 0), 100) : 0;
-    }
-    return 0;
-  }
-
   // Exact LineStudyPlotStyle enum values from Charting Library v31.1.0 (module 411118)
   function resolvePlotType(styleExpr) {
     if (!styleExpr) return 0; // Line = 0
@@ -418,271 +306,6 @@ plot(close)`,
     if (s.includes("steplinebr")) return 11; // StepLineWithBreaks = 11
     if (s.includes("stepline") || s.includes("step_line")) return 9; // StepLine = 9
     return 0;
-  }
-
-  function resolveHlineStyle(styleExpr) {
-    if (!styleExpr) return 2; // Dashed
-    const s = styleExpr.trim().toLowerCase();
-    if (s.includes("solid")) return 0;
-    if (s.includes("dotted")) return 1;
-    return 2; // Dashed
-  }
-
-  // --- Runtime TA & Math helper factory bound to (ctx, PineJS) ---
-  function createPineRuntime(ctx, inputFn, PineJS) {
-    const Std = PineJS.Std;
-
-    function asSeries(val) {
-      if (val && typeof val === "object" && typeof val.get === "function") {
-        return val;
-      }
-      if (typeof val === "boolean") {
-        return ctx.new_var(val ? 1 : 0);
-      }
-      return ctx.new_var(Number(val));
-    }
-
-    function asNum(val) {
-      if (val && typeof val === "object" && typeof val.get === "function") {
-        return val.get(0);
-      }
-      if (typeof val === "boolean") {
-        return val ? 1 : 0;
-      }
-      return Number(val);
-    }
-
-    function hist(target, offset) {
-      const n = Math.max(0, Math.round(asNum(offset)));
-      if (target && typeof target === "object" && typeof target.get === "function") {
-        return target.get(n);
-      }
-      const s = ctx.new_var(Number(target));
-      return s.get(n);
-    }
-
-    const ta = {
-      sma(src, len) {
-        return Std.sma(asSeries(src), Math.max(1, Math.round(asNum(len))), ctx);
-      },
-      ema(src, len) {
-        return Std.ema(asSeries(src), Math.max(1, Math.round(asNum(len))), ctx);
-      },
-      rma(src, len) {
-        return Std.rma(asSeries(src), Math.max(1, Math.round(asNum(len))), ctx);
-      },
-      wma(src, len) {
-        return Std.wma(asSeries(src), Math.max(1, Math.round(asNum(len))), ctx);
-      },
-      vwma(src, len) {
-        return Std.vwma(asSeries(src), Math.max(1, Math.round(asNum(len))), ctx);
-      },
-      swma(src) {
-        return Std.swma(asSeries(src), ctx);
-      },
-      rsi(src, len) {
-        const l = Math.max(1, Math.round(asNum(len)));
-        const s = asSeries(src);
-        const ch = Std.change(s);
-        const up = ctx.new_var(Std.max(ch, 0));
-        const dn = ctx.new_var(-Std.min(ch, 0));
-        const rUp = Std.rma(up, l, ctx);
-        const rDn = Std.rma(dn, l, ctx);
-        return Std.eq(rDn, 0) ? 100 : Std.eq(rUp, 0) ? 0 : 100 - 100 / (1 + rUp / rDn);
-      },
-      atr(len) {
-        return Std.atr(Math.max(1, Math.round(asNum(len))), ctx);
-      },
-      tr(handleNaN) {
-        return Std.tr(handleNaN ? 1 : 0, ctx);
-      },
-      stdev(src, len) {
-        return Std.stdev(asSeries(src), Math.max(1, Math.round(asNum(len))), ctx);
-      },
-      dev(src, len) {
-        return Std.dev(asSeries(src), Math.max(1, Math.round(asNum(len))), ctx);
-      },
-      highest(src, len) {
-        if (len === undefined) {
-          return Std.highest(ctx.new_var(Std.high(ctx)), Math.max(1, Math.round(asNum(src))), ctx);
-        }
-        return Std.highest(asSeries(src), Math.max(1, Math.round(asNum(len))), ctx);
-      },
-      lowest(src, len) {
-        if (len === undefined) {
-          return Std.lowest(ctx.new_var(Std.low(ctx)), Math.max(1, Math.round(asNum(src))), ctx);
-        }
-        return Std.lowest(asSeries(src), Math.max(1, Math.round(asNum(len))), ctx);
-      },
-      change(src, len) {
-        const s = asSeries(src);
-        if (len === undefined) return Std.change(s);
-        const l = Math.max(1, Math.round(asNum(len)));
-        return s.get(0) - s.get(l);
-      },
-      mom(src, len) {
-        const s = asSeries(src);
-        const l = Math.max(1, Math.round(asNum(len)));
-        return s.get(0) - s.get(l);
-      },
-      roc(src, len) {
-        return Std.roc(asSeries(src), Math.max(1, Math.round(asNum(len))));
-      },
-      cci(src, len) {
-        return Std.cci(asSeries(src), Math.max(1, Math.round(asNum(len))), ctx);
-      },
-      stoch(src, h, l, len) {
-        return Std.stoch(asSeries(src), asSeries(h), asSeries(l), Math.max(1, Math.round(asNum(len))), ctx);
-      },
-      cum(src) {
-        return Std.cum(asNum(src), ctx);
-      },
-      sum(src, len) {
-        return Std.sum(asSeries(src), Math.max(1, Math.round(asNum(len))), ctx);
-      },
-      linreg(src, len, offset) {
-        return Std.linreg(asSeries(src), Math.max(1, Math.round(asNum(len))), Math.round(asNum(offset || 0)));
-      },
-      sar(start, inc, max) {
-        return Std.sar(asNum(start), asNum(inc), asNum(max), ctx);
-      },
-      crossover(a, b) {
-        const sa = asSeries(a);
-        const sb = asSeries(b);
-        return sa.get(0) > sb.get(0) && sa.get(1) <= sb.get(1);
-      },
-      crossunder(a, b) {
-        const sa = asSeries(a);
-        const sb = asSeries(b);
-        return sa.get(0) < sb.get(0) && sa.get(1) >= sb.get(1);
-      },
-      cross(a, b) {
-        return Std.cross(asNum(a), asNum(b), ctx);
-      },
-      rising(src, len) {
-        return Boolean(Std.rising(asSeries(src), Math.max(1, Math.round(asNum(len)))));
-      },
-      falling(src, len) {
-        return Boolean(Std.falling(asSeries(src), Math.max(1, Math.round(asNum(len)))));
-      },
-      macd(src, fastLen, slowLen, sigLen) {
-        const s1 = asSeries(src);
-        const s2 = asSeries(asNum(src));
-        const fast = Std.ema(s1, Math.max(1, Math.round(asNum(fastLen))), ctx);
-        const slow = Std.ema(s2, Math.max(1, Math.round(asNum(slowLen))), ctx);
-        const macdLine = fast - slow;
-        const macdSeries = ctx.new_var(macdLine);
-        const signalLine = Std.ema(macdSeries, Math.max(1, Math.round(asNum(sigLen))), ctx);
-        const histLine = macdLine - signalLine;
-        return [macdLine, signalLine, histLine];
-      },
-      bb(src, len, mult) {
-        const l = Math.max(1, Math.round(asNum(len)));
-        const m = asNum(mult);
-        const s1 = asSeries(src);
-        const s2 = asSeries(asNum(src));
-        const basis = Std.sma(s1, l, ctx);
-        const dev = m * Std.stdev(s2, l, ctx);
-        return [basis, basis + dev, basis - dev];
-      },
-    };
-
-    const math = {
-      abs: (x) => Math.abs(asNum(x)),
-      max: (...args) => Math.max(...args.map(asNum)),
-      min: (...args) => Math.min(...args.map(asNum)),
-      sqrt: (x) => Math.sqrt(asNum(x)),
-      log: (x) => Math.log(asNum(x)),
-      log10: (x) => Math.log10(asNum(x)),
-      exp: (x) => Math.exp(asNum(x)),
-      pow: (a, b) => Math.pow(asNum(a), asNum(b)),
-      round: (x) => Math.round(asNum(x)),
-      floor: (x) => Math.floor(asNum(x)),
-      ceil: (x) => Math.ceil(asNum(x)),
-      sign: (x) => Math.sign(asNum(x)),
-      avg: (...args) => args.reduce((acc, v) => acc + asNum(v), 0) / (args.length || 1),
-    };
-
-    function nz(val, replacement) {
-      const v = asNum(val);
-      return Std.na(v) ? (replacement !== undefined ? asNum(replacement) : 0) : v;
-    }
-
-    function naFn(val) {
-      if (val === undefined) return NaN;
-      return Boolean(Std.na(asNum(val)));
-    }
-
-    function fixnan(val) {
-      return Std.fixnan(asNum(val), ctx);
-    }
-
-    function iff(cond, thenVal, elseVal) {
-      return cond ? asNum(thenVal) : asNum(elseVal);
-    }
-
-    return { asSeries, asNum, hist, ta, math, nz, naFn, fixnan, iff };
-  }
-
-  // Dry-run mock environment to catch ReferenceError / TypeError at compile time
-  function createDryRunEnv() {
-    const unavailable = () => NaN;
-    const mockSeries = { get: unavailable, set: () => {} };
-    const mockCtx = {
-      new_var: () => mockSeries,
-      setMinimumAdditionalDepth: () => {},
-      symbol: {
-        time: NaN,
-        bartime: unavailable,
-        open: NaN,
-        high: NaN,
-        low: NaN,
-        close: NaN,
-        volume: NaN,
-        index: 0,
-        minTick: NaN,
-        ticker: "NO_DATA",
-        tickerid: "NO_DATA",
-        info: {timezone: "Etc/UTC"},
-        timezone: "Etc/UTC",
-        currencyCode: "",
-        period: "1D",
-        resolution: "1D",
-        isLastBar: true,
-        isFirstBar: false,
-        isBarClosed: false,
-        isNewBar: false,
-      },
-    };
-    const mockStd = new Proxy(
-      {
-        open: unavailable,
-        high: unavailable,
-        low: unavailable,
-        close: unavailable,
-        volume: unavailable,
-        hl2: unavailable,
-        hlc3: unavailable,
-        ohlc4: unavailable,
-        time: unavailable,
-        na: (v) => Number.isNaN(v),
-        eq: (a, b) => a === b,
-        max: (a, b) => Math.max(a, b),
-        min: (a, b) => Math.min(a, b),
-        isdwm: () => true,
-        isintraday: () => false,
-        isdaily: () => true,
-        isweekly: () => false,
-        ismonthly: () => false,
-      },
-      {
-        get(target, prop) {
-          if (prop in target) return target[prop];
-          return unavailable;
-        },
-      }
-    );
-    return { mockCtx, mockPineJS: { Std: mockStd } };
   }
 
   // --- Compiler Mode B: Native PineJS object script ---
@@ -726,8 +349,9 @@ plot(close)`,
     const plotsMeta = [];
     const stylesMeta = {};
     const defaultStyles = {};
-    for (let i = 0; i < (spec.plots || [{ title: "Plot", color: "#2962FF" }]).length; i++) {
-      const p = spec.plots[i];
+    const plots = spec.plots || [{ title: "Plot", color: "#2962FF" }];
+    for (let i = 0; i < plots.length; i++) {
+      const p = plots[i];
       const pid = "plot_" + i;
       plotsMeta.push({ id: pid, type: "line" });
       stylesMeta[pid] = { title: p.title || "Plot " + (i + 1), histogramBase: 0, joinPoints: false };
@@ -827,553 +451,16 @@ plot(close)`,
     };
   }
 
-  // --- Compiler Mode A: Standard Pine Script v5 / v6 ---
+  // --- Compiler Mode A: Standard Pine Script v5 / v6 (delegated to PineEngine) ---
   function compilePineScript(source, scriptId) {
-    if (/^\s*\/\/\s*@mode\s*=\s*pinejs/m.test(source) || /^\s*\(\s*\{[\s\S]*main\s*:/m.test(source)) {
-      return compilePineJSMode(source, scriptId);
-    }
-
-    // 1. Strip comments and join multi-line statements (unclosed parens or trailing operators)
-    const rawLines = source.replace(/\r\n/g, "\n").split("\n");
-    const statements = [];
-    let pendingText = "";
-    let pendingStartLine = 1;
-    let parenDepth = 0;
-
-    for (let idx = 0; idx < rawLines.length; idx++) {
-      const line = rawLines[idx];
-      let cleaned = "";
-      let inStr = null;
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        if (inStr) {
-          cleaned += ch;
-          if (ch === inStr && line[i - 1] !== "\\") inStr = null;
-          continue;
-        }
-        if (ch === '"' || ch === "'") {
-          inStr = ch;
-          cleaned += ch;
-          continue;
-        }
-        if (ch === "/" && line[i + 1] === "/") {
-          break;
-        }
-        if (ch === "(" || ch === "[") parenDepth++;
-        else if (ch === ")" || ch === "]") parenDepth = Math.max(0, parenDepth - 1);
-        cleaned += ch;
-      }
-      const trimmed = cleaned.trim();
-      if (!trimmed) continue;
-
-      if (!pendingText) {
-        pendingStartLine = idx + 1;
-        pendingText = trimmed;
-      } else {
-        pendingText += " " + trimmed;
-      }
-
-      const continuesOnNextLine =
-        parenDepth > 0 || /[,+\-*/?:\\]$|\b(?:and|or)\s*$/.test(pendingText);
-      if (!continuesOnNextLine) {
-        statements.push({ lineNo: pendingStartLine, text: pendingText });
-        pendingText = "";
-        parenDepth = 0;
-      }
-    }
-    if (pendingText) {
-      statements.push({ lineNo: pendingStartLine, text: pendingText });
-    }
-
-    let title = "Custom Pine Script";
-    let shortTitle = "CustomPine";
-    let overlay = true;
-    let precision = 2;
-    let formatType = "price";
-    let maxHistoryLookback = 0;
-
-    const inputsMeta = [];
-    const defaultInputs = {};
-    const plotsMeta = [];
-    const stylesMeta = {};
-    const defaultStyles = {};
-    const bandsMeta = [];
-    const defaultBands = [];
-    const filledAreas = [];
-    const filledAreasStyle = {};
-
-    const handleMap = new Map(); // varName -> { type: 'plot'|'hline', id: string }
-    const declaredVars = new Set();
-    const plotExpressions = []; // { exprJs, offset }
-    const bodyLinesJs = [];
-
-    function translateExprToJs(expr) {
-      let s = expr.trim();
-      // Quote bare hex colors like #2962FF outside quotes
-      s = s.replace(/(^|[^"'\w])(#[0-9a-fA-F]{6,8})\b/g, '$1"$2"');
-      // Replace Pine logical operators
-      s = s.replace(/\band\b/g, "&&").replace(/\bor\b/g, "||").replace(/\bnot\b/g, "!");
-      // Replace series indexing: ident[idx] -> __rt.hist(__s_ident, idx)
-      s = s.replace(/\b([a-zA-Z_]\w*)\s*\[\s*([^\]]+)\s*\]/g, (m, name, idxExpr) => {
-        const numIdx = parseInt(idxExpr.trim(), 10);
-        if (Number.isFinite(numIdx) && numIdx > maxHistoryLookback) {
-          maxHistoryLookback = numIdx;
-        }
-        if (["open", "high", "low", "close", "volume", "hl2", "hlc3", "ohlc4", "time"].includes(name)) {
-          return `__rt.hist(__s_${name}, ${translateExprToJs(idxExpr)})`;
-        }
-        if (declaredVars.has(name)) {
-          return `__rt.hist(__s_${name}, ${translateExprToJs(idxExpr)})`;
-        }
-        return m;
+    if (window.PineEngine && typeof window.PineEngine.compilePineScript === "function") {
+      return window.PineEngine.compilePineScript(source, scriptId, {
+        scriptStudyId,
+        getPineJS: () => pineJSRef || window.__PineJS,
+        compilePineJSMode,
       });
-      // Replace standalone ta.* calls
-      s = s.replace(/\bta\.([a-zA-Z_]\w*)\s*\(/g, "__rt.ta.$1(");
-      // Support v4 standalone TA calls if not prefixed with ta.
-      s = s.replace(
-        /(^|[^.\w])(sma|ema|rma|wma|vwma|swma|rsi|atr|tr|stdev|dev|highest|lowest|change|mom|roc|cci|stoch|cum|sum|linreg|sar|crossover|crossunder|cross|rising|falling|macd|bb)\s*\(/g,
-        "$1__rt.ta.$2("
-      );
-      // Replace math.* calls
-      s = s.replace(/\bmath\.([a-zA-Z_]\w*)\s*\(/g, "__rt.math.$1(");
-      // Replace nz(), na(), fixnan(), iff()
-      s = s.replace(/(^|[^.\w])nz\s*\(/g, "$1__rt.nz(");
-      s = s.replace(/(^|[^.\w])na\s*\(/g, "$1__rt.naFn(");
-      s = s.replace(/(^|[^.\w])fixnan\s*\(/g, "$1__rt.fixnan(");
-      s = s.replace(/(^|[^.\w])iff\s*\(/g, "$1__rt.iff(");
-      return s;
     }
-
-    function registerInput(kind, argsStr) {
-      const { positional, named } = parseCallArgs(argsStr);
-      const defRaw = named.defval ?? positional[0] ?? "14";
-      const titleRaw = named.title ?? positional[1] ?? ("Input " + (inputsMeta.length + 1));
-      const inpTitle = unquote(titleRaw);
-      const id = "in_" + inputsMeta.length;
-
-      if (kind === "source") {
-        const srcName = unquote(defRaw).toLowerCase() || "close";
-        inputsMeta.push({
-          id,
-          name: inpTitle,
-          type: "source",
-          defval: srcName,
-          options: ["open", "high", "low", "close", "hl2", "hlc3", "ohlc4"],
-        });
-        defaultInputs[id] = srcName;
-        return `__getSource(${inputsMeta.length - 1})`;
-      }
-
-      if (kind === "bool") {
-        const defVal = defRaw === "true";
-        inputsMeta.push({ id, name: inpTitle, type: "bool", defval: defVal });
-        defaultInputs[id] = defVal;
-        return `Boolean(__input(${inputsMeta.length - 1}))`;
-      }
-
-      if (kind === "string") {
-        const defVal = unquote(defRaw);
-        inputsMeta.push({ id, name: inpTitle, type: "text", defval: defVal });
-        defaultInputs[id] = defVal;
-        return `String(__input(${inputsMeta.length - 1}))`;
-      }
-
-      const numVal = parseFloat(defRaw);
-      const isFloat = kind === "float" || (kind === "auto" && defRaw.includes("."));
-      const defVal = Number.isFinite(numVal) ? numVal : 14;
-      const minVal = named.minval !== undefined ? parseFloat(named.minval) : (isFloat ? 0.0001 : 1);
-      const maxVal = named.maxval !== undefined ? parseFloat(named.maxval) : 2000;
-      const stepVal = named.step !== undefined ? parseFloat(named.step) : (isFloat ? 0.1 : 1);
-
-      inputsMeta.push({
-        id,
-        name: inpTitle,
-        type: isFloat ? "float" : "integer",
-        defval: defVal,
-        min: minVal,
-        max: maxVal,
-        step: stepVal,
-      });
-      defaultInputs[id] = defVal;
-      return `Number(__input(${inputsMeta.length - 1}))`;
-    }
-
-    function registerPlot(argsStr, lhsVar, defaultStyleExpr) {
-      const { positional, named } = parseCallArgs(argsStr);
-      if (positional.length === 0 && !named.series) {
-        throw new Error("plot() 缺少数据序列参数");
-      }
-      const seriesExpr = named.series || positional[0];
-      const titleRaw = named.title || positional[1] || ("Plot " + (plotsMeta.length + 1));
-      const colorRaw = named.color || positional[2] || "color.blue";
-      const linewidthRaw = named.linewidth || positional[3] || (defaultStyleExpr ? "4" : "2");
-      const styleRaw = named.style || defaultStyleExpr || "";
-      const offsetRaw = named.offset || "0";
-      const transpRaw = named.transp || "0";
-      const showLastRaw = named.show_last;
-
-      const pid = "plot_" + plotsMeta.length;
-      const plotTitle = unquote(titleRaw);
-      const plotColor = resolveColorExpr(colorRaw);
-      const transp = Math.max(resolveTransparencyExpr(colorRaw), parseFloat(transpRaw) || 0);
-      const lw = Math.min(Math.max(parseInt(linewidthRaw, 10) || 2, 1), 8);
-      const plottype = resolvePlotType(styleRaw);
-      const offset = parseInt(offsetRaw, 10) || 0;
-
-      if (Math.abs(offset) > maxHistoryLookback) {
-        maxHistoryLookback = Math.abs(offset);
-      }
-
-      plotsMeta.push({ id: pid, type: "line" });
-      stylesMeta[pid] = {
-        title: plotTitle,
-        histogramBase: 0,
-        joinPoints: false,
-      };
-      defaultStyles[pid] = {
-        linestyle: 0,
-        linewidth: lw,
-        plottype,
-        trackPrice: false,
-        transparency: transp,
-        visible: true,
-        // 15 = pane + price scale + status line + data window (Pine display.all).
-        display: 15,
-        color: plotColor,
-      };
-
-      let exprJs = translateExprToJs(seriesExpr);
-      if (defaultStyleExpr === "plot.style_circles") {
-        // For plotshape/plotchar: if expression evaluates to boolean true/false, plot at close when true, NaN when false
-        exprJs = `((__v) => (typeof __v === "boolean" ? (__v ? close : NaN) : __rt.asNum(__v)))(${exprJs})`;
-      }
-      if (showLastRaw !== undefined && parseInt(showLastRaw, 10) === 1) {
-        exprJs = `(barstate.islast ? (${exprJs}) : NaN)`;
-      }
-
-      plotExpressions.push({
-        exprJs,
-        offset,
-      });
-
-      if (lhsVar) {
-        handleMap.set(lhsVar, { type: "plot", id: pid });
-      }
-    }
-
-    function registerHline(argsStr, lhsVar) {
-      const { positional, named } = parseCallArgs(argsStr);
-      const priceRaw = named.price || positional[0] || "0";
-      const titleRaw = named.title || positional[1] || ("Level " + (bandsMeta.length + 1));
-      const colorRaw = named.color || positional[2] || "color.gray";
-      const styleRaw = named.linestyle || positional[3] || "hline.style_dashed";
-      const lwRaw = named.linewidth || positional[4] || "1";
-
-      const hid = "hline_" + bandsMeta.length;
-      bandsMeta.push({
-        id: hid,
-        isHidden: false,
-        name: unquote(titleRaw),
-      });
-      defaultBands.push({
-        color: resolveColorExpr(colorRaw),
-        linestyle: resolveHlineStyle(styleRaw),
-        linewidth: parseInt(lwRaw, 10) || 1,
-        value: parseFloat(priceRaw) || 0,
-        visible: true,
-      });
-
-      if (lhsVar) {
-        handleMap.set(lhsVar, { type: "hline", id: hid });
-      }
-    }
-
-    function registerFill(argsStr) {
-      const { positional, named } = parseCallArgs(argsStr);
-      const id1Name = (named.plot1 || named.hline1 || positional[0] || "").trim();
-      const id2Name = (named.plot2 || named.hline2 || positional[1] || "").trim();
-      const h1 = handleMap.get(id1Name);
-      const h2 = handleMap.get(id2Name);
-      if (!h1 || !h2 || h1.type !== h2.type) return;
-
-      const fid = "fill_" + filledAreas.length;
-      const colorRaw = named.color || positional[2] || "color.new(color.blue, 82)";
-      const transpRaw = named.transp || "82";
-      const fillTitle = unquote(named.title || positional[3] || "Background");
-      const transp = resolveTransparencyExpr(colorRaw) || parseFloat(transpRaw) || 82;
-
-      filledAreas.push({
-        id: fid,
-        objAId: h1.id,
-        objBId: h2.id,
-        type: h1.type === "plot" ? "plot_plot" : "hline_hline",
-        title: fillTitle,
-        isHidden: false,
-        fillgaps: false,
-      });
-      filledAreasStyle[fid] = {
-        color: resolveColorExpr(colorRaw),
-        transparency: transp,
-        visible: true,
-      };
-    }
-
-    // 2. Process statements
-    for (const stmt of statements) {
-      const line = stmt.text;
-
-      // Ignore import / alertcondition / bgcolor / barcolor statements
-      if (/^(?:import\s+|alertcondition\s*\(|bgcolor\s*\(|barcolor\s*\()/.test(line)) {
-        continue;
-      }
-
-      // indicator(...) or study(...)
-      const indMatch = line.match(/^(?:indicator|study)\s*\(([\s\S]*)\)$/);
-      if (indMatch) {
-        const { positional, named } = parseCallArgs(indMatch[1]);
-        title = unquote(named.title || positional[0] || title);
-        shortTitle = unquote(named.shorttitle || named.shortTitle || positional[1] || title);
-        if (named.overlay !== undefined) overlay = named.overlay === "true";
-        else if (positional[2] !== undefined) overlay = positional[2] === "true";
-        if (named.precision !== undefined) precision = parseInt(named.precision, 10) || 2;
-        if (named.format) {
-          if (named.format.includes("volume")) formatType = "volume";
-          else if (named.format.includes("percent")) formatType = "percent";
-        }
-        continue;
-      }
-
-      // plot(...)
-      const plotMatch = line.match(/^(?:([a-zA-Z_]\w*)\s*=\s*)?plot\s*\(([\s\S]*)\)$/);
-      if (plotMatch) {
-        registerPlot(plotMatch[2], plotMatch[1]);
-        continue;
-      }
-
-      // plotshape(...) / plotchar(...) / plotarrow(...)
-      const shapeMatch = line.match(/^(?:([a-zA-Z_]\w*)\s*=\s*)?(?:plotshape|plotchar|plotarrow)\s*\(([\s\S]*)\)$/);
-      if (shapeMatch) {
-        registerPlot(shapeMatch[2], shapeMatch[1], "plot.style_circles");
-        continue;
-      }
-
-      // hline(...)
-      const hlineMatch = line.match(/^(?:([a-zA-Z_]\w*)\s*=\s*)?hline\s*\(([\s\S]*)\)$/);
-      if (hlineMatch) {
-        registerHline(hlineMatch[2], hlineMatch[1]);
-        continue;
-      }
-
-      // fill(...)
-      const fillMatch = line.match(/^fill\s*\(([\s\S]*)\)$/);
-      if (fillMatch) {
-        registerFill(fillMatch[1]);
-        continue;
-      }
-
-      // Tuple destructuring: [a, b, c] = expr
-      const tupleMatch = line.match(/^\[\s*([a-zA-Z_]\w*(?:\s*,\s*[a-zA-Z_]\w*)+)\s*\]\s*=\s*([\s\S]+)$/);
-      if (tupleMatch) {
-        const names = tupleMatch[1].split(",").map((s) => s.trim());
-        const rhsJs = translateExprToJs(tupleMatch[2]);
-        bodyLinesJs.push(`const [${names.join(", ")}] = ${rhsJs};`);
-        for (const n of names) {
-          declaredVars.add(n);
-          bodyLinesJs.push(`const __s_${n} = __rt.asSeries(${n});`);
-        }
-        continue;
-      }
-
-      // Variable assignment: [var|varip] [float|int|bool|string|color|series] name = expr OR name := expr
-      const assignMatch = line.match(/^(?:(?:var|varip)\s+)?(?:(?:float|int|bool|string|color|series)\s+)?([a-zA-Z_]\w*)\s*(:?=)\s*([\s\S]+)$/);
-      if (assignMatch) {
-        const varName = assignMatch[1];
-        const op = assignMatch[2];
-        const rhs = assignMatch[3].trim();
-
-        // Check if RHS is input.*(...)
-        const inputMatch = rhs.match(/^input(?:\.(int|float|bool|source|string))?\s*\(([\s\S]*)\)$/);
-        if (inputMatch) {
-          const kind = inputMatch[1] || "auto";
-          const inputJs = registerInput(kind, inputMatch[2]);
-          declaredVars.add(varName);
-          bodyLinesJs.push(`let ${varName} = ${inputJs};`);
-          bodyLinesJs.push(`const __s_${varName} = __rt.asSeries(${varName});`);
-          continue;
-        }
-
-        const rhsJs = translateExprToJs(rhs);
-        if (op === ":=" && declaredVars.has(varName)) {
-          bodyLinesJs.push(`${varName} = ${rhsJs};`);
-          bodyLinesJs.push(`__rt.asSeries(${varName});`);
-        } else {
-          declaredVars.add(varName);
-          bodyLinesJs.push(`let ${varName} = ${rhsJs};`);
-          bodyLinesJs.push(`const __s_${varName} = __rt.asSeries(${varName});`);
-        }
-        continue;
-      }
-    }
-
-    if (plotsMeta.length === 0) {
-      throw new Error("脚本中至少需要包含一条 plot(...) 语句用于绘制曲线");
-    }
-
-    const returnItemsJs = plotExpressions.map((p) =>
-      p.offset ? `{ value: __rt.asNum(${p.exprJs}), offset: ${p.offset} }` : `__rt.asNum(${p.exprJs})`
-    );
-
-    const depthLineJs =
-      maxHistoryLookback > 0 &&
-      `if (ctx && typeof ctx.setMinimumAdditionalDepth === "function") { ctx.setMinimumAdditionalDepth(${maxHistoryLookback + 5}); }`
-        ? `if (ctx && typeof ctx.setMinimumAdditionalDepth === "function") { ctx.setMinimumAdditionalDepth(${maxHistoryLookback + 5}); }`
-        : "";
-
-    const generatedFnBody = `
-      const Std = PineJS.Std;
-      ${depthLineJs}
-      const open = Std.open(ctx);
-      const high = Std.high(ctx);
-      const low = Std.low(ctx);
-      const close = Std.close(ctx);
-      const volume = Std.volume(ctx);
-      const hl2 = Std.hl2(ctx);
-      const hlc3 = Std.hlc3(ctx);
-      const ohlc4 = Std.ohlc4(ctx);
-      const time = Std.time(ctx);
-      const na = NaN;
-      const bar_index = (ctx && ctx.symbol && Number.isFinite(ctx.symbol.index) && ctx.symbol.index >= 0) ? ctx.symbol.index : 0;
-      const last_bar_index = bar_index;
-      const barstate = {
-        islast: Boolean(ctx && ctx.symbol && ctx.symbol.isLastBar),
-        isfirst: Boolean(ctx && ctx.symbol && ctx.symbol.isFirstBar),
-        isrealtime: Boolean(ctx && ctx.symbol && ctx.symbol.isLastBar && !ctx.symbol.isBarClosed),
-        ishistory: Boolean(!ctx || !ctx.symbol || !ctx.symbol.isLastBar),
-        isconfirmed: Boolean(ctx && ctx.symbol && ctx.symbol.isBarClosed),
-        isnew: Boolean(ctx && ctx.symbol && ctx.symbol.isNewBar),
-        islastconfirmedhistory: Boolean(ctx && ctx.symbol && ctx.symbol.isLastBar && ctx.symbol.isBarClosed),
-      };
-      const instrument = ctx.symbol || {};
-      const info = instrument.info || {};
-      const syminfo = {
-        ticker: instrument.ticker || info.name || "",
-        tickerid: instrument.tickerid || info.ticker || "",
-        mintick: instrument.minTick || 0.01,
-        timezone: info.timezone || (typeof instrument.timezone === "string" ? instrument.timezone : "Etc/UTC"),
-        currency: instrument.currencyCode || info.currency_code || "",
-        type: info.type || instrument.type || "",
-      };
-      const timeframe = {
-        period: String((ctx && ctx.symbol && (ctx.symbol.period || ctx.symbol.resolution)) || "1D"),
-        isdwm: Boolean(Std.isdwm(ctx)),
-        isintraday: Boolean(Std.isintraday(ctx)),
-        isdaily: Boolean(Std.isdaily(ctx)),
-        isweekly: Boolean(Std.isweekly(ctx)),
-        ismonthly: Boolean(Std.ismonthly(ctx)),
-      };
-      const color = ${JSON.stringify(COLOR_MAP)};
-      color.new = (c) => c;
-      const __s_open = ctx.new_var(open);
-      const __s_high = ctx.new_var(high);
-      const __s_low = ctx.new_var(low);
-      const __s_close = ctx.new_var(close);
-      const __s_volume = ctx.new_var(volume);
-      const __s_hl2 = ctx.new_var(hl2);
-      const __s_hlc3 = ctx.new_var(hlc3);
-      const __s_ohlc4 = ctx.new_var(ohlc4);
-      const __s_time = ctx.new_var(time);
-      const __getSource = (idx) => {
-        const name = String(__input(idx) || "close").toLowerCase();
-        switch (name) {
-          case "open": return open;
-          case "high": return high;
-          case "low": return low;
-          case "hl2": return hl2;
-          case "hlc3": return hlc3;
-          case "ohlc4": return ohlc4;
-          default: return close;
-        }
-      };
-      ${bodyLinesJs.join("\n      ")}
-      return [${returnItemsJs.join(", ")}];
-    `;
-
-    let compiledRunner;
-    try {
-      compiledRunner = new Function("ctx", "__input", "PineJS", "__rt", generatedFnBody);
-    } catch (err) {
-      throw new Error("表达式语法错误: " + err.message);
-    }
-
-    // Dry-run check to catch ReferenceError / undefined identifiers at compile time!
-    try {
-      const { mockCtx, mockPineJS } = createDryRunEnv();
-      const mockInput = (idx) => {
-        const item = inputsMeta[idx];
-        return item ? item.defval : 14;
-      };
-      const mockRt = createPineRuntime(mockCtx, mockInput, mockPineJS);
-      compiledRunner(mockCtx, mockInput, mockPineJS, mockRt);
-    } catch (err) {
-      throw new Error("脚本运行校验失败: " + (err && err.message ? err.message : String(err)));
-    }
-
-    const metainfo = {
-      _metainfoVersion: 53,
-      id: scriptId ? scriptStudyId(scriptId) : title + "@tv-basicstudies-1",
-      name: title,
-      description: title,
-      shortDescription: shortTitle,
-      is_price_study: overlay,
-      is_custom_study: true,
-      format: { type: formatType, precision },
-      plots: plotsMeta,
-      styles: stylesMeta,
-      inputs: inputsMeta,
-      bands: bandsMeta,
-      filledAreas,
-      palettes: {},
-      defaults: {
-        styles: defaultStyles,
-        inputs: defaultInputs,
-        bands: defaultBands,
-        filledAreasStyle,
-      },
-    };
-
-    const indicator = {
-      name: title,
-      metainfo,
-      constructor: function () {
-        this.main = function (ctx, inputCallback) {
-          this._context = ctx;
-          this._input = inputCallback;
-          try {
-            const rt = createPineRuntime(ctx, inputCallback, pineJSRef);
-            return compiledRunner(ctx, inputCallback, pineJSRef, rt);
-          } catch (err) {
-            if (pineJSRef && pineJSRef.Std && typeof pineJSRef.Std.error === "function") {
-              pineJSRef.Std.error(String(err && err.message ? err.message : err).replace(/:/g, " "));
-            }
-            throw err;
-          }
-        };
-      },
-    };
-
-    return {
-      indicator,
-      summary: {
-        mode: "Pine Script",
-        title,
-        shortTitle,
-        overlay,
-        inputsCount: inputsMeta.length,
-        plotsCount: plotsMeta.length,
-        hlinesCount: bandsMeta.length,
-        fillsCount: filledAreas.length,
-      },
-    };
+    throw new Error("PineEngine 未加载，请刷新页面重试");
   }
 
   // --- Dynamic Registration into Charting Library v31 ---
@@ -1489,6 +576,7 @@ plot(close)`,
     if (!study) return false;
     chartWidget.model().removeSource(study, true, true);
     appliedStudies.get(chartWidget)?.delete(current.id);
+    window.PineDrawingOverlay?.clearStudy(scriptStudyId(current.id));
     return true;
   }
 
@@ -1727,6 +815,7 @@ plot(close)`,
       await registerAndApplyIndicator(compiled, target.id);
       if (!savedScripts.some(script => script.id === target.id)) savedScripts.push(target);
       target.code = code;
+      if (target.id.startsWith("custom_") && summary.title) target.name = summary.title;
       if (drafts.get(id) === code) drafts.delete(id);
       const showTarget = currentScriptId === id && editing.getValue() === code;
       if (showTarget) {
@@ -1736,9 +825,18 @@ plot(close)`,
         renderScriptSelect();
         showScript();
       }
-      window.tvChartPersistence?.save();
+      // Persist script definition first so restored layouts always find this custom study ID,
+      // then await chart layout persistence to guarantee the applied study survives reload.
       await saveScriptsPersistence(target.id);
-      finishJob(job, `已添加「${summary.title}」 · ${Math.round(performance.now() - t0)} ms`);
+      const layoutResult = window.tvChartPersistence ? await window.tvChartPersistence.save() : { ok: true };
+      if (layoutResult && !layoutResult.ok) {
+        const msg = layoutResult.conflict
+          ? `已添加「${summary.title}」，但布局与另一页面冲突，请点击左下角「保存本页布局」完成持久化`
+          : `已添加「${summary.title}」，但图表布局尚未保存到服务器，请点击左下角「重试」`;
+        finishJob(job, msg, true);
+      } else {
+        finishJob(job, `已添加并保存「${summary.title}」 · ${Math.round(performance.now() - t0)} ms`);
+      }
     } catch (err) {
       finishJob(job, err.message || String(err), true);
     } finally {
@@ -1769,11 +867,13 @@ plot(close)`,
         <button id="pine-run-btn" type="button" title="添加到图表 (Ctrl/Cmd+Enter)">添加到图表</button>
         <button id="pine-find-btn" type="button" title="查找 (Ctrl/Cmd+F)">查找</button>
         <details id="pine-script-menu"><summary aria-label="更多脚本操作">更多</summary>
-          <div><button id="pine-replace-btn" type="button">查找并替换</button>
+          <div><button id="pine-import-btn" type="button">导入 .pine 文件</button>
+               <button id="pine-replace-btn" type="button">查找并替换</button>
                <button id="pine-remove-btn" type="button">从图表移除指标</button>
                <button id="pine-reset-btn" type="button">恢复内置模板</button>
                <button id="pine-delete-btn" type="button">删除自定义脚本</button></div>
         </details>
+        <input id="pine-import-file" type="file" accept=".pine,.txt,.js" hidden>
         <span id="pine-unsaved" hidden>未保存</span>
       </div>
       <div class="pine-code-area">
@@ -1828,13 +928,45 @@ plot(close)`,
     });
     byId("pine-find-btn").addEventListener("click", () => editing.find(false));
     byId("pine-replace-btn").addEventListener("click", () => editing.find(true));
+    byId("pine-import-btn").addEventListener("click", () => {
+      const inp = byId("pine-import-file");
+      if (inp) { inp.value = ""; inp.click(); }
+    });
+    byId("pine-import-file").addEventListener("change", async e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const job = startJob();
+      if (file.size > 2 * 1024 * 1024) {
+        finishJob(job, "脚本文件过大（上限 2 MB）", true);
+        return;
+      }
+      try {
+        const code = await file.text();
+        const baseName = file.name.replace(/\.(pine|txt|js)$/i, "");
+        const name = extractScriptTitle(code, baseName || ("导入脚本 #" + (savedScripts.length + 1)));
+        const id = newId();
+        savedScripts.push({id, name, code});
+        currentScriptId = id;
+        persistCurrentScriptSelection();
+        renderScriptSelect();
+        showScript();
+        editing.focus();
+        await saveScriptsPersistence(id);
+        finishJob(job, "已导入「" + name + "」");
+      } catch (err) { finishJob(job, err.message || String(err), true); }
+    });
     byId("pine-run-btn").addEventListener("click", runCurrentScript);
     byId("pine-remove-btn").addEventListener("click", async () => {
       const job = startJob();
       try {
         const removed = await removeCurrentIndicatorFromChart();
-        if (removed) window.tvChartPersistence?.save();
-        finishJob(job, removed ? "已从图表移除指标" : "当前图表没有这个指标");
+        if (!removed) { finishJob(job, "当前图表没有这个指标"); return; }
+        const layoutResult = window.tvChartPersistence ? await window.tvChartPersistence.save() : { ok: true };
+        if (layoutResult && !layoutResult.ok) {
+          finishJob(job, layoutResult.conflict ? "已移除指标，但布局存在冲突，请确认左下角提示" : "已移除指标，但布局尚未保存到服务器", true);
+        } else {
+          finishJob(job, "已从图表移除指标并保存布局");
+        }
       } catch (err) { finishJob(job, err.message, true); }
     });
     byId("pine-new-btn").addEventListener("click", async () => {
@@ -1876,8 +1008,12 @@ plot(close)`,
         showScript();
         editing.removeScript(cur.id);
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(savedScripts)); } catch (_) {}
-        window.tvChartPersistence?.save();
-        finishJob(job, "已删除「" + cur.name + "」");
+        const layoutResult = window.tvChartPersistence ? await window.tvChartPersistence.save() : { ok: true };
+        if (layoutResult && !layoutResult.ok) {
+          finishJob(job, "已删除「" + cur.name + "」，但图表布局尚未保存到服务器", true);
+        } else {
+          finishJob(job, "已删除「" + cur.name + "」");
+        }
       } catch (err) { finishJob(job, err.message, true); }
     });
     byId("pine-script-menu").addEventListener("click", e => {

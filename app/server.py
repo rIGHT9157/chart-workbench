@@ -26,6 +26,7 @@ CHART_SETTINGS_FILE = os.environ.get("TV_SETTINGS_FILE", DATA_DIR / "chart_setti
 ALERTS_DB = os.environ.get("TV_ALERTS_DB", DATA_DIR / "price_alerts.sqlite3")
 HOST = os.environ.get("TV_HOST", "127.0.0.1")
 PORT = int(os.environ.get("TV_PORT", "5000"))
+MAX_JSON_BODY = 16 * 1024 * 1024
 
 RESOLUTIONS = [
     "1S", "5S", "10S", "15S", "30S", "45S",
@@ -253,12 +254,28 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=STATIC_DIR, **kwargs)
 
+    def log_request(self, code="-", size="-"):
+        if isinstance(code, int):
+            status = code
+        elif isinstance(code, str) and code.isdigit():
+            status = int(code)
+        else:
+            status = 500
+        if status >= 400:
+            super().log_request(code, size)
+
+    def list_directory(self, path):
+        self.send_error(404, "Not found")
+        return None
+
     def end_headers(self):
         if not urlsplit(self.path).path.startswith("/charting_library/bundles/"):
             self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
     def send_json(self, payload, status=200):
+        if status < 400 and isinstance(payload, dict) and payload.get("s") == "error":
+            self.log_error('"%s" %s %s', self.requestline, status, payload.get("errmsg", "error"))
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -303,6 +320,8 @@ class Handler(SimpleHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             if length < 0:
                 raise ValueError("Invalid Content-Length")
+            if length > MAX_JSON_BODY:
+                return self.send_json({"s": "error", "errmsg": "Payload too large"}, 413)
             body = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(body, dict):
                 raise ValueError("Expected a JSON object")

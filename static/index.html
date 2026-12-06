@@ -24,7 +24,8 @@
     <script src="/replay.js?v=1"></script>
     <link rel="stylesheet" href="/pine-sidebar.css?v=2">
     <script src="/monaco-adapter.js?v=2"></script>
-    <script type="text/javascript" src="/pine_editor.js?v=3"></script>
+    <script type="text/javascript" src="/pine_engine.js?v=6"></script>
+    <script type="text/javascript" src="/pine_editor.js?v=6"></script>
     
     <script>
         /**
@@ -338,55 +339,79 @@
                     }
                     return JSON.stringify(patch);
                 }
+                let activeFlush = null;
                 async function flushLayout() {
-                    if (saving || changed === saved || conflictRevision !== null) return;
+                    if (conflictRevision !== null) return { ok: false, conflict: true };
+                    if (activeFlush) return activeFlush;
+                    if (changed === saved) return { ok: true };
                     saving = true;
                     const version = changed;
-                    try {
-                        if (layoutRevision === null) {
-                            const data = await readLayout();
-                            if (data.layout && JSON.stringify(data.layout) !== JSON.stringify(savedLayout)) {
-                                reportConflict(data.revision);
-                                return;
+                    activeFlush = (async () => {
+                        let outcome = { ok: false };
+                        try {
+                            if (layoutRevision === null) {
+                                const data = await readLayout();
+                                if (data.layout && JSON.stringify(data.layout) !== JSON.stringify(savedLayout)) {
+                                    reportConflict(data.revision);
+                                    return { ok: false, conflict: true };
+                                }
+                                layoutRevision = data.revision;
+                                confirmedLayout = data.layout;
                             }
-                            layoutRevision = data.revision;
-                            confirmedLayout = data.layout;
+                            const layout = await new Promise(resolve => captureLayout(resolve));
+                            if (!layout) throw new Error("无法读取当前图表");
+                            const body = layoutBody(layout);
+                            pendingLayout = {layout, version, body};
+                            const response = await fetch("/api/chart/layout", {
+                                method: "POST", headers: {"Content-Type": "application/json"},
+                                body, keepalive: new Blob([body]).size <= 60000
+                            });
+                            const result = await response.json();
+                            if (response.status === 409) {
+                                reportConflict(result.revision);
+                                return { ok: false, conflict: true };
+                            }
+                            if (!response.ok || result.s !== "ok") throw new Error("布局保存失败");
+                            layoutRevision = result.revision;
+                            confirmedLayout = layout;
+                            saved = version;
+                            notice.hidden = true;
+                            try { localStorage.setItem("chart_workspace_layout_v1", JSON.stringify(layout)); } catch (_) {}
+                            outcome = { ok: true };
+                            return outcome;
+                        } catch (err) {
+                            showSaveNotice("当前布局尚未保存到服务器。", "重试", flushLayout);
+                            return { ok: false, error: err };
+                        } finally {
+                            pendingLayout = null;
+                            saving = false;
+                            activeFlush = null;
+                            if (changed > version && conflictRevision === null && outcome.ok) void flushLayout();
                         }
-                        const layout = await new Promise(resolve => captureLayout(resolve));
-                        if (!layout) throw new Error("无法读取当前图表");
-                        const body = layoutBody(layout);
-                        pendingLayout = {layout, version, body};
-                        const response = await fetch("/api/chart/layout", {
-                            method: "POST", headers: {"Content-Type": "application/json"},
-                            body, keepalive: new Blob([body]).size <= 60000
-                        });
-                        const result = await response.json();
-                        if (response.status === 409) {
-                            reportConflict(result.revision);
-                            return;
-                        }
-                        if (!response.ok || result.s !== "ok") throw new Error("布局保存失败");
-                        layoutRevision = result.revision;
-                        confirmedLayout = layout;
-                        saved = version;
-                        notice.hidden = true;
-                        try { localStorage.setItem("chart_workspace_layout_v1", JSON.stringify(layout)); } catch (_) {}
-                    } catch (_) {
-                        showSaveNotice("当前布局尚未保存到服务器。", "重试", flushLayout);
-                    } finally {
-                        pendingLayout = null;
-                        saving = false;
-                        if (changed > version && conflictRevision === null) void flushLayout();
-                    }
+                    })();
+                    return activeFlush;
                 }
                 function saveChartLayout(delay = 150) {
                     ++changed;
                     clearTimeout(layoutSaveTimer);
                     if (delay === 0) {
-                        Promise.resolve().then(flushLayout); // Capture after the library finishes this mutation.
-                    } else {
-                        layoutSaveTimer = setTimeout(flushLayout, delay);
+                        return new Promise(resolve => {
+                            const run = async () => {
+                                const targetVersion = changed;
+                                let res = await flushLayout();
+                                while (res.ok && saved < targetVersion && conflictRevision === null) {
+                                    res = await flushLayout();
+                                }
+                                resolve(res);
+                            };
+                            if (document.visibilityState === "visible" && typeof requestAnimationFrame === "function") {
+                                requestAnimationFrame(() => { void run(); });
+                            } else {
+                                setTimeout(() => { void run(); }, 0);
+                            }
+                        });
                     }
+                    layoutSaveTimer = setTimeout(() => { void flushLayout(); }, delay);
                 }
                 window.tvChartPersistence = { save: () => saveChartLayout(0) };
 
@@ -422,8 +447,10 @@
                     window.addEventListener("tv-chart-appearance-changed", () => {
                         if (userInteracted) saveChartLayout(0);
                     });
-                    // The library delays onAutoSaveNeeded by five seconds. Undo changes fire immediately.
+                    // The library delays onAutoSaveNeeded by five seconds. Undo & study changes fire immediately.
                     widget.subscribe("undo_redo_state_changed", saveAfterInteraction);
+                    widget.subscribe("study_event", () => { if (userInteracted) saveChartLayout(50); });
+                    widget.subscribe("study_properties_changed", () => { if (userInteracted) saveChartLayout(50); });
                     widget.subscribe("chart_theme_changed", saveAfterInteraction);
                     widget.subscribe("onAutoSaveNeeded", saveAfterInteraction);
                     const observedCharts = new WeakSet();
@@ -483,7 +510,10 @@
                 console.error("初始化 TradingView.widget 时出错:", e);
                 // 如果发生错误且图表容器存在，显示错误信息给用户
                 if (chartContainer) {
-                    chartContainer.innerHTML = '<div class="error-message">初始化 TradingView 图表时出错: ' + e.message + '。请检查控制台。</div>';
+                    const errDiv = document.createElement('div');
+                    errDiv.className = 'error-message';
+                    errDiv.textContent = '初始化 TradingView 图表时出错: ' + (e && e.message ? e.message : String(e)) + '。请检查控制台。';
+                    chartContainer.replaceChildren(errDiv);
                 }
             }
         }
